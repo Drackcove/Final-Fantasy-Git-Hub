@@ -1,0 +1,488 @@
+import express from 'express'
+import { MongoServerError, ObjectId } from 'mongodb'
+import { ExpressAuth, getSession } from '@auth/express'
+import { authConfig } from './auth.js'
+import { getCharactersCollection, getUsersCollection } from './db.js'
+import type { CharacterBuildMethod, CharacterRole } from './models/character.js'
+import { hashPassword } from './password.js'
+
+const characterBuildMethods = new Set<string>([
+  'streetrat',
+  'edgerunner',
+  'complete-package',
+  'custom',
+])
+const characterRoles = new Set<string>([
+  'Rockerboy',
+  'Solo',
+  'Netrunner',
+  'Tech',
+  'Medtech',
+  'Media',
+  'Exec',
+  'Lawman',
+  'Fixer',
+  'Nomad',
+])
+const characterBuildFields = new Map<number, string>([
+  [1, 'role'],
+  [2, 'lifepath'],
+  [3, 'statistics'],
+  [4, 'derivedStatistics'],
+  [5, 'skills'],
+  [6, 'weapons'],
+  [7, 'outfit'],
+  [8, 'cyberware'],
+])
+
+function isCharacterBuildMethod(value: unknown): value is CharacterBuildMethod {
+  return typeof value === 'string' && characterBuildMethods.has(value)
+}
+
+function isCharacterRole(value: unknown): value is CharacterRole {
+  return typeof value === 'string' && characterRoles.has(value)
+}
+
+const asyncHandler = (
+  handler: (req: express.Request, res: express.Response) => Promise<void>,
+): express.RequestHandler => (req, res, next) => {
+  void handler(req, res).catch(next)
+}
+
+const requireSameOrigin: express.RequestHandler = (req, res, next) => {
+  const origin = req.get('origin')
+  let originUrl: URL
+
+  try {
+    if (!origin) throw new Error('Missing Origin header')
+    originUrl = new URL(origin)
+  } catch {
+    res.status(403).json({ error: 'Request origin is not allowed.' })
+    return
+  }
+
+  const allowedOrigins = new Set([`${req.protocol}://${req.get('host')}`])
+  if (process.env.NODE_ENV !== 'production') {
+    allowedOrigins.add('http://localhost:5173')
+    allowedOrigins.add('http://127.0.0.1:5173')
+  }
+
+  const configuredOrigin = process.env.AUTH_URL?.trim()
+  if (configuredOrigin) {
+    try {
+      allowedOrigins.add(new URL(configuredOrigin).origin)
+    } catch {
+      res.status(500).json({ error: 'The configured public origin is invalid.' })
+      return
+    }
+  }
+
+  if (!allowedOrigins.has(originUrl.origin)) {
+    res.status(403).json({ error: 'Request origin is not allowed.' })
+    return
+  }
+
+  next()
+}
+
+async function getAuthenticatedUser(req: express.Request) {
+  const session = await getSession(req, authConfig)
+  const email = session?.user?.email
+  if (typeof email !== 'string' || !email) return null
+
+  return getUsersCollection().findOne({ email }, { projection: { _id: 1 } })
+}
+
+export function createApp() {
+  const app = express()
+  app.set('trust proxy', true)
+
+  app.use('/auth/*', ExpressAuth(authConfig))
+
+  app.get('/api/auth-status', (_req, res) => {
+    const required = ['AUTH_SECRET', 'MONGODB_URI']
+    const missing = required.filter((key) => {
+      const value = process.env[key]?.trim() ?? ''
+      return (
+        !value ||
+        value.startsWith('replace-with-') ||
+        (key === 'MONGODB_URI' &&
+          !value.startsWith('mongodb://') &&
+          !value.startsWith('mongodb+srv://')) ||
+        (key === 'AUTH_SECRET' && value.length < 32)
+      )
+    })
+    res.json({ configured: missing.length === 0, missing })
+  })
+
+  app.post(
+    '/api/register',
+    requireSameOrigin,
+    express.json({ limit: '10kb' }),
+    asyncHandler(async (req, res) => {
+      if (!req.is('application/json')) {
+        res.status(415).json({ error: 'Send registration details as JSON.' })
+        return
+      }
+
+      const body = req.body as Record<string, unknown>
+      const name = typeof body.name === 'string' ? body.name.trim() : ''
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+      const password = typeof body.password === 'string' ? body.password : ''
+
+      if (
+        name.length < 1 ||
+        name.length > 80 ||
+        email.length > 254 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+        password.length < 12 ||
+        password.length > 128
+      ) {
+        res.status(400).json({
+          error: 'Enter a name, valid email, and password between 12 and 128 characters.',
+        })
+        return
+      }
+
+      const users = getUsersCollection()
+      if (await users.findOne(
+        { $or: [{ email }, { username: name }] },
+        { projection: { _id: 1 } },
+      )) {
+        res.status(409).json({ error: 'An account with that email or username already exists.' })
+        return
+      }
+
+      const { passwordHash, passwordSalt } = await hashPassword(password)
+      try {
+        await users.insertOne({
+          username: name,
+          name,
+          email,
+          passwordHash,
+          passwordSalt,
+          createdAt: new Date(),
+        })
+      } catch (error) {
+        if (error instanceof MongoServerError && error.code === 11000) {
+          res.status(409).json({ error: 'An account with that email or username already exists.' })
+          return
+        }
+        throw error
+      }
+
+      res.status(201).json({ user: { name, email } })
+    }),
+  )
+
+  app.get('/api/session', asyncHandler(async (req, res) => {
+    const session = await getSession(req, authConfig)
+    res.json(session)
+  }))
+
+  app.get('/api/characters', asyncHandler(async (req, res) => {
+    const user = await getAuthenticatedUser(req)
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' })
+      return
+    }
+
+    const characters = await getCharactersCollection()
+      .find({ ownerId: user._id })
+      .sort({ createdAt: -1 })
+      .toArray()
+    res.json({
+      characters: characters.map((character) => ({
+        id: character._id.toHexString(),
+        name: character.name,
+        creationMethod: character.creationMethod,
+        role: character.role,
+        buildStatus: character.buildStatus ?? 'complete',
+        buildStep: character.buildStep,
+        createdAt: character.createdAt,
+      })),
+    })
+  }))
+
+  app.post(
+    '/api/characters',
+    requireSameOrigin,
+    express.json({ limit: '10kb' }),
+    asyncHandler(async (req, res) => {
+      if (!req.is('application/json')) {
+        res.status(415).json({ error: 'Send character details as JSON.' })
+        return
+      }
+
+      const body = req.body as { name?: unknown; creationMethod?: unknown } | null
+      const name = typeof body?.name === 'string' ? body.name.trim() : ''
+      if (!name || name.length > 80) {
+        res.status(400).json({ error: 'Enter a character name up to 80 characters.' })
+        return
+      }
+
+      if (!isCharacterBuildMethod(body?.creationMethod)) {
+        res.status(400).json({ error: 'Choose a valid character build path.' })
+        return
+      }
+
+      const creationMethod = body.creationMethod
+      const user = await getAuthenticatedUser(req)
+      if (!user) {
+        res.status(401).json({ error: 'Sign in required.' })
+        return
+      }
+
+      const now = new Date()
+      const result = await getCharactersCollection().insertOne({
+        ownerId: user._id,
+        name,
+        creationMethod,
+        buildStatus: 'in-progress',
+        buildStep: 1,
+        buildData: {},
+        createdAt: now,
+        updatedAt: now,
+      })
+      res.status(201).json({
+        character: {
+          id: result.insertedId.toHexString(),
+          name,
+          creationMethod,
+          buildStatus: 'in-progress',
+          buildStep: 1,
+          buildData: {},
+          createdAt: now,
+        },
+      })
+    }),
+  )
+
+  app.patch(
+    '/api/characters/:id/builder',
+    requireSameOrigin,
+    express.json({ limit: '10kb' }),
+    asyncHandler(async (req, res) => {
+      if (!req.is('application/json')) {
+        res.status(415).json({ error: 'Send character progress as JSON.' })
+        return
+      }
+
+      const user = await getAuthenticatedUser(req)
+      if (!user) {
+        res.status(401).json({ error: 'Sign in required.' })
+        return
+      }
+
+      if (!ObjectId.isValid(req.params.id)) {
+        res.status(404).json({ error: 'Character not found.' })
+        return
+      }
+
+      const body = req.body as { step?: unknown; data?: unknown } | null
+      const step = body?.step
+      const field = typeof step === 'number' ? characterBuildFields.get(step) : undefined
+      const data = body?.data
+      if (
+        typeof step !== 'number' ||
+        !Number.isInteger(step) ||
+        !field ||
+        typeof data !== 'object' ||
+        data === null ||
+        Array.isArray(data) ||
+        Buffer.byteLength(JSON.stringify(data), 'utf8') > 8000
+      ) {
+        res.status(400).json({ error: 'The character step data is invalid.' })
+        return
+      }
+
+      const stepData = data as Record<string, unknown>
+      if (step === 1 && !isCharacterRole(stepData.role)) {
+        res.status(400).json({ error: 'Choose a valid character role.' })
+        return
+      }
+
+      const characters = getCharactersCollection()
+      const id = new ObjectId(req.params.id)
+      const character = await characters.findOne({ _id: id, ownerId: user._id })
+      if (!character) {
+        res.status(404).json({ error: 'Character not found.' })
+        return
+      }
+      if (character.buildStatus === 'complete') {
+        res.status(409).json({ error: 'This character build is already complete.' })
+        return
+      }
+
+      const currentStep = character.buildStep ?? 1
+      if (step > currentStep) {
+        res.status(409).json({ error: 'Complete the previous character step first.' })
+        return
+      }
+
+      const nextStep = step === currentStep ? Math.min(step + 1, 8) : currentStep
+      const updateFields: Record<string, unknown> = {
+        [`buildData.${field}`]: stepData,
+        buildStep: nextStep,
+        updatedAt: new Date(),
+      }
+      if (step === 1) updateFields.role = stepData.role
+      if (step === 8) updateFields.buildStatus = 'complete'
+
+      const result = await characters.updateOne(
+        { _id: id, ownerId: user._id, buildStep: currentStep, buildStatus: { $ne: 'complete' } },
+        { $set: updateFields },
+      )
+      if (result.modifiedCount !== 1) {
+        res.status(409).json({ error: 'Character progress changed. Reload and try again.' })
+        return
+      }
+
+      res.json({
+        buildStatus: step === 8 ? 'complete' : 'in-progress',
+        buildStep: nextStep,
+      })
+    }),
+  )
+
+  app.post('/api/characters/:id/copy', requireSameOrigin, asyncHandler(async (req, res) => {
+    const user = await getAuthenticatedUser(req)
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' })
+      return
+    }
+
+    if (!ObjectId.isValid(req.params.id)) {
+      res.status(404).json({ error: 'Character not found.' })
+      return
+    }
+
+    const characters = getCharactersCollection()
+    const source = await characters.findOne({
+      _id: new ObjectId(req.params.id),
+      ownerId: user._id,
+    })
+    if (!source) {
+      res.status(404).json({ error: 'Character not found.' })
+      return
+    }
+
+    const now = new Date()
+    const suffix = ' (Copy)'
+    const name = `${source.name.slice(0, 80 - suffix.length)}${suffix}`
+    const result = await characters.insertOne({
+      ownerId: user._id,
+      name,
+      ...(source.creationMethod ? { creationMethod: source.creationMethod } : {}),
+      ...(source.role ? { role: source.role } : {}),
+      buildStatus: source.buildStatus ?? 'complete',
+      ...(source.buildStep ? { buildStep: source.buildStep } : {}),
+      ...(source.buildData ? { buildData: source.buildData } : {}),
+      createdAt: now,
+      updatedAt: now,
+    })
+    res.status(201).json({
+      character: {
+        id: result.insertedId.toHexString(),
+        name,
+        creationMethod: source.creationMethod,
+        role: source.role,
+        buildStatus: source.buildStatus ?? 'complete',
+        buildStep: source.buildStep,
+        buildData: source.buildData,
+        createdAt: now,
+      },
+    })
+  }))
+
+  app.delete('/api/characters/:id', requireSameOrigin, asyncHandler(async (req, res) => {
+    const user = await getAuthenticatedUser(req)
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' })
+      return
+    }
+
+    if (!ObjectId.isValid(req.params.id)) {
+      res.status(404).json({ error: 'Character not found.' })
+      return
+    }
+
+    const result = await getCharactersCollection().deleteOne({
+      _id: new ObjectId(req.params.id),
+      ownerId: user._id,
+    })
+    if (result.deletedCount !== 1) {
+      res.status(404).json({ error: 'Character not found.' })
+      return
+    }
+
+    res.json({ deleted: true })
+  }))
+
+  app.get('/api/characters/:id', asyncHandler(async (req, res) => {
+    const user = await getAuthenticatedUser(req)
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' })
+      return
+    }
+
+    if (!ObjectId.isValid(req.params.id)) {
+      res.status(404).json({ error: 'Character not found.' })
+      return
+    }
+
+    const character = await getCharactersCollection().findOne({
+      _id: new ObjectId(req.params.id),
+      ownerId: user._id,
+    })
+    if (!character) {
+      res.status(404).json({ error: 'Character not found.' })
+      return
+    }
+
+    res.json({
+      character: {
+        id: character._id.toHexString(),
+        name: character.name,
+        creationMethod: character.creationMethod,
+        role: character.role,
+        buildStatus: character.buildStatus ?? 'complete',
+        buildStep: character.buildStep,
+        buildData: character.buildData ?? {},
+        createdAt: character.createdAt,
+      },
+    })
+  }))
+
+  app.get('/api/deck', asyncHandler(async (req, res) => {
+    const session = await getSession(req, authConfig)
+    if (!session?.user) {
+      res.status(401).json({ error: 'Sign in required.' })
+      return
+    }
+
+    res.json({ user: session.user })
+  }))
+
+  if (process.env.NODE_ENV === 'production') {
+    app.use(express.static('dist'))
+    app.get('*', (_req, res) => res.sendFile('index.html', { root: 'dist' }))
+  } else {
+    app.get(['/', '/login', '/characters', '/characters/:id'], (req, res) => {
+      const frontendUrl = new URL(req.originalUrl, 'http://localhost:5173')
+      res.redirect(frontendUrl.toString())
+    })
+  }
+
+  app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) {
+      next(error)
+      return
+    }
+
+    console.error('Request failed:', error)
+    res.status(500).json({ error: 'The request could not be completed.' })
+  })
+
+  return app
+}
