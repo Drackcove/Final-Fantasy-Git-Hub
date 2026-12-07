@@ -1,5 +1,6 @@
 import '../App.css'
-import { CharacterBuildMethod, CHARACTER_BUILD_METHODS } from '../models/character/character_models.tsx'
+import type { CharacterBuildMethod } from '../models/character/character_options'
+import { CHARACTER_BUILD_METHODS } from '../models/character/character_options'
 import ArrowIcon from './Arrow.tsx'
 
 function CharacterBuildMethodDialog({

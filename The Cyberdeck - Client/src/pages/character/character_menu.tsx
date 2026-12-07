@@ -1,12 +1,12 @@
 import { useState, useEffect, SubmitEvent } from 'react';
-import {Character, CharacterBuildMethod, CHARACTER_BUILD_METHODS }  from '../../models/character/character_models.tsx';
+import type { Character } from '../../models/character/character_models'
+import { CHARACTER_BUILD_METHODS, type CharacterBuildMethod } from '../../models/character/character_options'
 import CharacterHeader from '../../components/character_header.tsx';
 import { AuthState } from '../../auth/auth';
 import { formatDate } from '../../utils/date_utils.ts'
 import ArrowIcon from '../../components/Arrow.tsx'
 import CharacterDeleteDialog from '../../components/character_delete_dialog.tsx'
 import CharacterBuildMethodDialog from '../../components/Character_build_method_dialog.tsx'
-import LoginPage from '../login/login.tsx';
 
 async function copyCharacterRecord(id: string) {
   const response = await fetch(`/api/characters/${encodeURIComponent(id)}/copy`, {
@@ -43,11 +43,11 @@ function ChooseCharacterPage({ auth }: { auth: AuthState }) {
     let active = true
 
     async function loadCharacters() {
-      console.log('Loading characters...')
       try {
         const response = await fetch('/api/characters')
         if (response.status === 401) {
-          return <LoginPage auth={auth} />
+          window.location.replace('/login')
+          return
         }
 
         const result = await response.json() as { characters?: Character[]; error?: string }
@@ -85,7 +85,7 @@ function ChooseCharacterPage({ auth }: { auth: AuthState }) {
         throw new Error(result.error || 'Could not create the character.')
       }
 
-      window.location.assign(`/characters/${encodeURIComponent(result.character.id)}?builder=1`)
+      window.location.assign(`/characters/${encodeURIComponent(result.character.id)}/builder`)
     } catch (createError) {
       setError(createError instanceof Error ? createError.message : 'Could not create the character.')
     } finally {
@@ -220,7 +220,7 @@ function ChooseCharacterPage({ auth }: { auth: AuthState }) {
                   <small>CREATED {formatDate(character.createdAt)}</small>
                   <a
                     className="character-card__open"
-                    href={`/characters/${encodeURIComponent(character.id)}${character.buildStatus === 'in-progress' ? '?builder=1' : ''}`}
+                    href={`/characters/${encodeURIComponent(character.id)}${character.buildStatus === 'in-progress' ? '/builder' : ''}`}
                   >
                     {character.buildStatus === 'in-progress' ? `CONTINUE STEP ${character.buildStep ?? 1} / 8` : 'OPEN CHARACTER'}
                     <ArrowIcon />

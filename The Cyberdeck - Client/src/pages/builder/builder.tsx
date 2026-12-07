@@ -1,36 +1,15 @@
 import { useEffect, useState, SubmitEvent } from 'react'
-import { Character, CharacterBuildField } from '../../models/character/character_models.tsx'
+import type { Character } from '../../models/character/character_models'
+import type { CharacterBuildField } from '../../models/character/character_options'
 import { AuthState } from '../../auth/auth'
 import CharacterHeader from '../../components/character_header.tsx'
 import CharacterRolePreview from '../../components/character_role_preview.tsx'
 
-const CHARACTER_BUILD_STEPS = [
-  { field: 'role', title: 'Pick a role' },
-  { field: 'lifepath', title: 'Run your Lifepath' },
-  { field: 'statistics', title: 'Buy Statistics' },
-  { field: 'derivedStatistics', title: 'Calculate Derived Statistics' },
-  { field: 'skills', title: 'Set your skills' },
-  { field: 'weapons', title: 'Record Weapons' },
-  { field: 'outfit', title: 'Record outfit' },
-  { field: 'cyberware', title: 'Record Cyberware' },
-] as const
-
-const CHARACTER_ROLES = [
-  'Rockerboy',
-  'Solo',
-  'Netrunner',
-  'Tech',
-  'Medtech',
-  'Media',
-  'Exec',
-  'Lawman',
-  'Fixer',
-  'Nomad',
-] as const
-
-const CHARACTER_STAT_NAMES = ['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'LUCK', 'MOVE', 'BODY', 'EMP'] as const
-
-
+import {
+  CHARACTER_BUILD_STEPS,
+  CHARACTER_ROLES,
+  CHARACTER_STAT_NAMES,
+} from '../../models/character/character_options'
 
 function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characterId: string }) {
   const [character, setCharacter] = useState<Character | null>(null)

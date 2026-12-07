@@ -1,0 +1,29 @@
+{
+  "name": "cyberdeck-api",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch server/index.ts",
+    "build": "tsc -p tsconfig.server.json",
+    "start": "node dist/index.js",
+    "lint": "eslint server",
+    "test": "tsx --test server/app.test.ts server/password.test.ts"
+  },
+  "dependencies": {
+    "@auth/express": "^0.12.3",
+    "dotenv": "^18.0.10",
+    "express": "^4.22.3",
+    "mongodb": "^6.22.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.22.0",
+    "@types/express": "^4.17.25",
+    "@types/node": "^22.13.10",
+    "eslint": "^9.22.0",
+    "globals": "^16.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "~5.7.2",
+    "typescript-eslint": "^8.26.1"
+  }
+}

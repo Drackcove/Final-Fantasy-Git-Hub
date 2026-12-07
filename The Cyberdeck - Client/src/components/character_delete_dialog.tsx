@@ -1,5 +1,5 @@
 import '../App.css'
-import { Character } from '../models/character/character_models.tsx'
+import type { Character } from '../models/character/character_models'
 
 function CharacterDeleteDialog({
   character,

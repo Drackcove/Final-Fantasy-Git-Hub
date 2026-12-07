@@ -1,4 +1,4 @@
-import { CharacterRole } from '../models/character/character_models.tsx'
+import type { CharacterRole } from '../models/character/character_options'
 function CharacterRoleGlyph({ role }: { role: CharacterRole | null }) {
   switch (role) {
     case 'Rockerboy':

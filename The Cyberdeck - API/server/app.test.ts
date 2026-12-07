@@ -93,10 +93,9 @@ test('character creation rejects unknown build paths and roles', async () => {
   })
 })
 
-test('development login requests on the API port redirect to the Vite frontend', async () => {
+test('the API does not serve frontend page routes', async () => {
   const response = await fetch(`${baseUrl}/login`, { redirect: 'manual' })
-  assert.equal(response.status, 302)
-  assert.equal(response.headers.get('location'), 'http://localhost:5173/login')
+  assert.equal(response.status, 404)
 })
 
 test('missing MongoDB configuration and short auth secrets are reported', async () => {

@@ -464,16 +464,6 @@ export function createApp() {
     res.json({ user: session.user })
   }))
 
-  if (process.env.NODE_ENV === 'production') {
-    app.use(express.static('dist'))
-    app.get('*', (_req, res) => res.sendFile('index.html', { root: 'dist' }))
-  } else {
-    app.get(['/', '/login', '/characters', '/characters/:id'], (req, res) => {
-      const frontendUrl = new URL(req.originalUrl, 'http://localhost:5173')
-      res.redirect(frontendUrl.toString())
-    })
-  }
-
   app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (res.headersSent) {
       next(error)

@@ -8,15 +8,10 @@ import HomePage from './pages/Home/Home.tsx'
 import LoginPage from './pages/login/login.tsx'
 import { useAuthState } from './auth/auth.tsx'
 
-  //const pathname = window.location.pathname
-  //const isCharacterRoute = pathname === '/characters' || pathname.startsWith('/characters/')
-  //const characterId = pathname.startsWith('/characters/') ? pathname.slice('/characters/'.length) : ''
-  //const isBuilderRoute = new URLSearchParams(window.location.search).get('builder') === '1'
-
 function App() {
   const auth = useAuthState()
   const pathname = window.location.pathname
-  const characterId = pathname.startsWith('/characters/') ? pathname.slice('/characters/'.length) : ''
+  const characterId = pathname.startsWith('/characters/') ? pathname.split('/')[2] ?? '' : ''
   
   return (<main className="main-content">
     <Router>

@@ -1,4 +1,4 @@
-import { CharacterRole, CHARACTER_ROLE_ACCENTS } from '../models/character/character_models.tsx'
+import { CHARACTER_ROLE_ACCENTS, type CharacterRole } from '../models/character/character_options'
 import CharacterRoleGlyph from './character_role_glyph.tsx'
 
 function CharacterRolePreview({ role }: { role: CharacterRole | null }) {

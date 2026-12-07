@@ -1,5 +1,10 @@
 import { useState, useEffect } from 'react';
-import {Character, CharacterBuildField, CHARACTER_BUILD_STEPS, CHARACTER_BUILD_METHODS}  from '../../models/character/character_models.tsx';
+import type { Character } from '../../models/character/character_models'
+import {
+  CHARACTER_BUILD_METHODS,
+  CHARACTER_BUILD_STEPS,
+  type CharacterBuildField,
+} from '../../models/character/character_options'
 import { AuthState } from '../../auth/auth';
 import { formatDate } from '../../utils/date_utils.ts'
 import CharacterHeader from '../../components/character_header.tsx'
@@ -127,7 +132,7 @@ function CharacterPage({ auth, characterId }: { auth: AuthState; characterId: st
                 : 'Character sheet'}
             </p>
             {character.buildStatus === 'in-progress' && (
-              <a className="character-sheet__resume" href={`/characters/${encodeURIComponent(character.id)}?builder=1`}>
+              <a className="character-sheet__resume" href={`/characters/${encodeURIComponent(character.id)}/builder`}>
                 CONTINUE CHARACTER CREATION <ArrowIcon />
               </a>
             )}
