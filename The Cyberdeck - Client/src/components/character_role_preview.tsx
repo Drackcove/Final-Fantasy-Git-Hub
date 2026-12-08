@@ -2,6 +2,21 @@ import { useEffect, useState } from 'react'
 import { CHARACTER_ROLE_ACCENTS, type CharacterRole } from '../models/character/character_options'
 import CharacterRoleGlyph from './character_role_glyph.tsx'
 
+const roleImages = import.meta.glob<string>('../assets/*.{png,webp}', {
+  eager: true,
+  import: 'default',
+  query: '?url',
+})
+
+function normalizeImageName(value: string) {
+  const fileName = value.split(/[\\/]/).pop() ?? value
+  return fileName.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]/g, '')
+}
+
+const roleImagesByName = new Map(
+  Object.entries(roleImages).map(([path, imageUrl]) => [normalizeImageName(path), imageUrl]),
+)
+
 function CharacterRolePreview({
   role,
   image,
@@ -13,6 +28,9 @@ function CharacterRolePreview({
 }) {
   const [imageUnavailable, setImageUnavailable] = useState(false)
   const accent = role ? CHARACTER_ROLE_ACCENTS[role] ?? 'var(--lime)' : 'var(--lime)'
+  const imageSource = image
+    ? roleImagesByName.get(normalizeImageName(image)) ?? image
+    : undefined
 
   useEffect(() => {
     setImageUnavailable(false)
@@ -25,7 +43,7 @@ function CharacterRolePreview({
           <img
             alt={`${role ?? 'Role'} role`}
             onError={() => setImageUnavailable(true)}
-            src={image}
+            src={imageSource}
           />
         ) : <svg aria-label={role ? `${role} role portrait` : 'Role selection preview'} role="img" viewBox="0 0 360 260">
           <defs>

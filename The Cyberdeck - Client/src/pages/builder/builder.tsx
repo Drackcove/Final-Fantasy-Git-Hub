@@ -1,6 +1,7 @@
 import { useEffect, useState, SubmitEvent } from 'react'
 import type { Character } from '../../models/character/character_models'
-import type { CharacterBuildField, RoleOption } from '../../models/character/character_options'
+import type { CharacterBuildField } from '../../models/character/character_options'
+import type { RoleOption } from '../../models/role/role'
 import { AuthState } from '../../auth/auth'
 import CharacterHeader from '../../components/character_header.tsx'
 import CharacterRolePreview from '../../components/character_role_preview.tsx'

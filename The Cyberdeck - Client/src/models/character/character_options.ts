@@ -19,7 +19,7 @@ export const CHARACTER_BUILD_STEPS = [
 ] as const
 
 export type CharacterBuildMethod = (typeof CHARACTER_BUILD_METHODS)[number]['value']
-
+export type CharacterRole = string
 export type CharacterBuildField = (typeof CHARACTER_BUILD_STEPS)[number]['field']
 
 

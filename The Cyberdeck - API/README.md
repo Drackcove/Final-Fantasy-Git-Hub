@@ -12,7 +12,7 @@ The Express, Auth.js credentials, and MongoDB API for the separate Cyberdeck cli
 
 Keep `.env` local and do not put server secrets in the client project.
 
-The character builder reads global role options from the `roles` collection. Each role document contains `name`, `image`, and `roleAbility`; role choices are validated against that collection before the character step is saved.
+The character builder reads global role options from the `role` collection. Each role document contains `name`, `image`, and `roleAbility`; role choices are validated against that collection before the character step is saved.
 
 ## Checks
 

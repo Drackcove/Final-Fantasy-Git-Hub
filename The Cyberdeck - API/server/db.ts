@@ -21,7 +21,7 @@ export function getCharactersCollection() {
   return mongoClient.db(databaseName).collection<CharacterDocument>('characters')
 }
 export function getRolesCollection() {
-  return mongoClient.db(databaseName).collection<RoleDocument>('roles')
+  return mongoClient.db(databaseName).collection<RoleDocument>('role')
 }
 
 export async function connectToMongo() {

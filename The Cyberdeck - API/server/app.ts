@@ -32,7 +32,6 @@ function isRoleName(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 80
 }
 
-
 const asyncHandler = (
   handler: (req: express.Request, res: express.Response) => Promise<void>,
 ): express.RequestHandler => (req, res, next) => {
