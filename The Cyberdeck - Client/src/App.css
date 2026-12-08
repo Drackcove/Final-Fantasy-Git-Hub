@@ -296,7 +296,7 @@ a.character-card:hover { transform: translateY(-3px); border-color: rgba(211, 24
 .character-role-choice.is-selected span { color: var(--lime); }
 .character-role-preview { min-width: 0; border: 1px solid rgba(235, 239, 222, .14); background: linear-gradient(145deg, rgba(28, 35, 28, .9), rgba(19, 24, 20, .95)); }
 .character-role-preview__art { padding: 9px; border-bottom: 1px solid rgba(235, 239, 222, .1); }
-.character-role-preview__art svg { width: 100%; display: block; }
+.character-role-preview__art svg, .character-role-preview__art img { width: 100%; height: 260px; display: block; object-fit: contain; }
 .character-role-preview__caption { min-height: 95px; padding: 17px 18px; display: flex; flex-direction: column; align-items: flex-start; }
 .character-role-preview__caption span { color: #8c9580; font: 7px var(--mono); letter-spacing: 1px; }
 .character-role-preview__caption strong { margin-top: 8px; color: #e8ebdf; font: 500 20px var(--display); }

@@ -1,17 +1,33 @@
+import { useEffect, useState } from 'react'
 import { CHARACTER_ROLE_ACCENTS, type CharacterRole } from '../models/character/character_options'
 import CharacterRoleGlyph from './character_role_glyph.tsx'
 
-function CharacterRolePreview({ role }: { role: CharacterRole | null }) {
-  const accent = role ? CHARACTER_ROLE_ACCENTS[role] : 'var(--lime)'
+function CharacterRolePreview({
+  role,
+  image,
+  roleAbility,
+}: {
+  role: CharacterRole | null
+  image?: string
+  roleAbility?: string
+}) {
+  const [imageUnavailable, setImageUnavailable] = useState(false)
+  const accent = role ? CHARACTER_ROLE_ACCENTS[role] ?? 'var(--lime)' : 'var(--lime)'
+
+  useEffect(() => {
+    setImageUnavailable(false)
+  }, [image])
 
   return (
     <aside aria-label="Selected role illustration" aria-live="polite" className="character-role-preview">
       <div className="character-role-preview__art" style={{ color: accent }}>
-        <svg
-          aria-label={role ? `${role} role portrait` : 'Role selection preview'}
-          role="img"
-          viewBox="0 0 360 260"
-        >
+        {image && !imageUnavailable ? (
+          <img
+            alt={`${role ?? 'Role'} role`}
+            onError={() => setImageUnavailable(true)}
+            src={image}
+          />
+        ) : <svg aria-label={role ? `${role} role portrait` : 'Role selection preview'} role="img" viewBox="0 0 360 260">
           <defs>
             <linearGradient id="role-preview-bg" x1="0" x2="1" y1="0" y2="1">
               <stop offset="0" stopColor="currentColor" stopOpacity=".2" />
@@ -42,12 +58,12 @@ function CharacterRolePreview({ role }: { role: CharacterRole | null }) {
           <circle cx="279" cy="180" fill="currentColor" r="2" />
           <circle cx="291" cy="180" fill="currentColor" opacity=".55" r="2" />
           <circle cx="303" cy="180" fill="currentColor" opacity=".3" r="2" />
-        </svg>
+        </svg>}
       </div>
       <div className="character-role-preview__caption">
         <span>ROLE PROFILE / LIVE</span>
         <strong>{role ?? 'Select a role'}</strong>
-        <small>{role ? 'Visual profile updated for this role.' : 'Choose a role to reveal its profile.'}</small>
+        <small>{roleAbility || (role ? 'Visual profile updated for this role.' : 'Choose a role to reveal its profile.')}</small>
       </div>
     </aside>
   )

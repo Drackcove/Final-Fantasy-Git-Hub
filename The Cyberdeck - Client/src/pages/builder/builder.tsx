@@ -1,18 +1,18 @@
 import { useEffect, useState, SubmitEvent } from 'react'
 import type { Character } from '../../models/character/character_models'
-import type { CharacterBuildField } from '../../models/character/character_options'
+import type { CharacterBuildField, RoleOption } from '../../models/character/character_options'
 import { AuthState } from '../../auth/auth'
 import CharacterHeader from '../../components/character_header.tsx'
 import CharacterRolePreview from '../../components/character_role_preview.tsx'
 
 import {
   CHARACTER_BUILD_STEPS,
-  CHARACTER_ROLES,
   CHARACTER_STAT_NAMES,
 } from '../../models/character/character_options'
 
 function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characterId: string }) {
   const [character, setCharacter] = useState<Character | null>(null)
+  const [roles, setRoles] = useState<RoleOption[]>([])
   const [buildData, setBuildData] = useState<NonNullable<Character['buildData']>>({})
   const [step, setStep] = useState(1)
   const [loading, setLoading] = useState(true)
@@ -24,15 +24,27 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
 
     async function loadCharacter() {
       try {
-        const response = await fetch(`/api/characters/${encodeURIComponent(characterId)}`)
-        if (response.status === 401) {
+        const [response, rolesResponse] = await Promise.all([
+          fetch(`/api/characters/${encodeURIComponent(characterId)}`),
+          fetch('/api/roles'),
+        ])
+        if (response.status === 401 || rolesResponse.status === 401) {
           window.location.replace('/login')
           return
         }
 
-        const result = await response.json() as { character?: Character; error?: string }
+        const [result, rolesResult] = await Promise.all([
+          response.json() as Promise<{ character?: Character; error?: string }>,
+          rolesResponse.json() as Promise<{ roles?: RoleOption[]; error?: string }>,
+        ])
         if (!response.ok || !result.character) {
           throw new Error(result.error || 'Could not load this character draft.')
+        }
+        if (!rolesResponse.ok) {
+          throw new Error(rolesResult.error || 'Could not load your role options.')
+        }
+        if (!rolesResult.roles?.length) {
+          throw new Error('No roles are available in your role collection.')
         }
         if (result.character.buildStatus !== 'in-progress') {
           window.location.replace(`/characters/${encodeURIComponent(characterId)}`)
@@ -40,6 +52,7 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
         }
         if (active) {
           setCharacter(result.character)
+          setRoles(rolesResult.roles)
           setBuildData(result.character.buildData ?? {})
           setStep(Math.min(Math.max(result.character.buildStep ?? 1, 1), 8))
         }
@@ -58,7 +71,7 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
     }
   }, [characterId])
 
-  const selectedRole = CHARACTER_ROLES.find((role) => role === buildData.role?.role) ?? null
+  const selectedRole = roles.find((role) => role.name === buildData.role?.role) ?? null
   const currentStep = CHARACTER_BUILD_STEPS[step - 1]
 
   function updateField(field: CharacterBuildField, key: string, value: string) {
@@ -112,7 +125,7 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
 
       setCharacter((current) => current ? {
         ...current,
-        role: step === 1 ? selectedRole ?? undefined : current.role,
+        role: step === 1 ? selectedRole?.name : current.role,
         buildStatus: result.buildStatus ?? current.buildStatus,
         buildStep: result.buildStep ?? current.buildStep,
         buildData: { ...(current.buildData ?? {}), [currentStep.field]: stepData },
@@ -177,22 +190,26 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
                   <legend>Pick a role</legend>
                   <div className="character-role-layout">
                     <div className="character-role-grid">
-                      {CHARACTER_ROLES.map((role) => (
-                        <label className={`character-role-choice${selectedRole === role ? ' is-selected' : ''}`} key={role}>
+                      {roles.map((role) => (
+                        <label className={`character-role-choice${selectedRole?.name === role.name ? ' is-selected' : ''}`} key={role.name}>
                           <input
-                            checked={selectedRole === role}
+                            checked={selectedRole?.name === role.name}
                             name="character-role"
-                            onChange={() => updateField('role', 'role', role)}
+                            onChange={() => updateField('role', 'role', role.name)}
                             required
                             type="radio"
-                            value={role}
+                            value={role.name}
                           />
-                          <strong>{role}</strong>
-                          <span aria-hidden="true">{selectedRole === role ? 'SELECTED' : 'CHOOSE'}</span>
+                          <strong>{role.name}</strong>
+                          <span aria-hidden="true">{selectedRole?.name === role.name ? 'SELECTED' : 'CHOOSE'}</span>
                         </label>
                       ))}
                     </div>
-                    <CharacterRolePreview role={selectedRole} />
+                    <CharacterRolePreview
+                      image={selectedRole?.image}
+                      role={selectedRole?.name ?? null}
+                      roleAbility={selectedRole?.roleAbility}
+                    />
                   </div>
                 </fieldset>
               )}

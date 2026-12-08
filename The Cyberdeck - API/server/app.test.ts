@@ -32,6 +32,10 @@ test('anonymous sessions are empty and protected deck access is denied', async (
 })
 
 test('character routes require an authenticated session', async () => {
+  const rolesResponse = await fetch(`${baseUrl}/api/roles`)
+  assert.equal(rolesResponse.status, 401)
+  assert.deepEqual(await rolesResponse.json(), { error: 'Sign in required.' })
+
   const listResponse = await fetch(`${baseUrl}/api/characters`)
   assert.equal(listResponse.status, 401)
   assert.deepEqual(await listResponse.json(), { error: 'Sign in required.' })
@@ -73,7 +77,7 @@ test('character routes require an authenticated session', async () => {
   assert.deepEqual(await progressResponse.json(), { error: 'Sign in required.' })
 })
 
-test('character creation rejects unknown build paths and roles', async () => {
+test('character creation rejects unknown build paths', async () => {
   const response = await fetch(`${baseUrl}/api/characters`, {
     method: 'POST',
     headers: {
@@ -83,7 +87,6 @@ test('character creation rejects unknown build paths and roles', async () => {
     body: JSON.stringify({
       name: 'Test character',
       creationMethod: 'unknown',
-      role: 'Unknown',
     }),
   })
 

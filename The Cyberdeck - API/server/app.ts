@@ -2,8 +2,8 @@ import express from 'express'
 import { MongoServerError, ObjectId } from 'mongodb'
 import { ExpressAuth, getSession } from '@auth/express'
 import { authConfig } from './auth.js'
-import { getCharactersCollection, getUsersCollection } from './db.js'
-import type { CharacterBuildMethod, CharacterRole } from './models/character.js'
+import { getCharactersCollection, getRolesCollection, getUsersCollection } from './db.js'
+import type { CharacterBuildMethod } from './models/character.js'
 import { hashPassword } from './password.js'
 
 const characterBuildMethods = new Set<string>([
@@ -12,18 +12,7 @@ const characterBuildMethods = new Set<string>([
   'complete-package',
   'custom',
 ])
-const characterRoles = new Set<string>([
-  'Rockerboy',
-  'Solo',
-  'Netrunner',
-  'Tech',
-  'Medtech',
-  'Media',
-  'Exec',
-  'Lawman',
-  'Fixer',
-  'Nomad',
-])
+
 const characterBuildFields = new Map<number, string>([
   [1, 'role'],
   [2, 'lifepath'],
@@ -39,9 +28,10 @@ function isCharacterBuildMethod(value: unknown): value is CharacterBuildMethod {
   return typeof value === 'string' && characterBuildMethods.has(value)
 }
 
-function isCharacterRole(value: unknown): value is CharacterRole {
-  return typeof value === 'string' && characterRoles.has(value)
+function isRoleName(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= 80
 }
+
 
 const asyncHandler = (
   handler: (req: express.Request, res: express.Response) => Promise<void>,
@@ -180,6 +170,29 @@ export function createApp() {
     res.json(session)
   }))
 
+  app.get('/api/roles', asyncHandler(async (req, res) => {
+    const user = await getAuthenticatedUser(req)
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' })
+      return
+    }
+
+    const roles = await getRolesCollection()
+      .find(
+        {},
+        { projection: { _id: 0, name: 1, image: 1, roleAbility: 1 } },
+      )
+      .sort({ name: 1 })
+      .toArray()
+    res.json({
+      roles: roles.map((role) => ({
+        name: role.name,
+        image: role.image,
+        roleAbility: role.roleAbility,
+      })),
+    })
+  }))
+
   app.get('/api/characters', asyncHandler(async (req, res) => {
     const user = await getAuthenticatedUser(req)
     if (!user) {
@@ -297,11 +310,6 @@ export function createApp() {
       }
 
       const stepData = data as Record<string, unknown>
-      if (step === 1 && !isCharacterRole(stepData.role)) {
-        res.status(400).json({ error: 'Choose a valid character role.' })
-        return
-      }
-
       const characters = getCharactersCollection()
       const id = new ObjectId(req.params.id)
       const character = await characters.findOne({ _id: id, ownerId: user._id })
@@ -318,6 +326,23 @@ export function createApp() {
       if (step > currentStep) {
         res.status(409).json({ error: 'Complete the previous character step first.' })
         return
+      }
+
+      if (step === 1) {
+        if (!isRoleName(stepData.role)) {
+          res.status(400).json({ error: 'Choose a valid character role.' })
+          return
+        }
+
+        const roleName = stepData.role.trim()
+        const role = await getRolesCollection().findOne({
+          name: roleName,
+        }, { projection: { _id: 1 } })
+        if (!role) {
+          res.status(400).json({ error: 'Choose a role from your role collection.' })
+          return
+        }
+        stepData.role = roleName
       }
 
       const nextStep = step === currentStep ? Math.min(step + 1, 8) : currentStep

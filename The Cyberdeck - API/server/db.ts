@@ -1,6 +1,7 @@
 import 'dotenv/config'
 import { MongoClient } from 'mongodb'
 import type { CharacterDocument } from './models/character.js'
+import type { RoleDocument } from './models/role.js'
 import type { UserDocument } from './models/user.js'
 
 const mongoUri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017'
@@ -18,6 +19,9 @@ export function getUsersCollection() {
 
 export function getCharactersCollection() {
   return mongoClient.db(databaseName).collection<CharacterDocument>('characters')
+}
+export function getRolesCollection() {
+  return mongoClient.db(databaseName).collection<RoleDocument>('roles')
 }
 
 export async function connectToMongo() {
