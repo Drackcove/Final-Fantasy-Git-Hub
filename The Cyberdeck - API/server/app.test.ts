@@ -1,5 +1,6 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { groupLifePathQuestionOptions } from './models/life-path-question.js'
 
 process.env.AUTH_SECRET = 'test-secret-with-more-than-thirty-two-characters'
 process.env.AUTH_TRUST_HOST = 'true'
@@ -35,6 +36,10 @@ test('character routes require an authenticated session', async () => {
   const rolesResponse = await fetch(`${baseUrl}/api/roles`)
   assert.equal(rolesResponse.status, 401)
   assert.deepEqual(await rolesResponse.json(), { error: 'Sign in required.' })
+
+  const lifePathQuestionsResponse = await fetch(`${baseUrl}/api/lifepath-questions`)
+  assert.equal(lifePathQuestionsResponse.status, 401)
+  assert.deepEqual(await lifePathQuestionsResponse.json(), { error: 'Sign in required.' })
 
   const listResponse = await fetch(`${baseUrl}/api/characters`)
   assert.equal(listResponse.status, 401)
@@ -75,6 +80,31 @@ test('character routes require an authenticated session', async () => {
   })
   assert.equal(progressResponse.status, 401)
   assert.deepEqual(await progressResponse.json(), { error: 'Sign in required.' })
+})
+
+test('Lifepath options are grouped by field and duplicate answers are removed', () => {
+  assert.deepEqual(groupLifePathQuestionOptions([
+    { question: 'goal', answer: 'Get rich' },
+    { question: 'socialAttitude', answer: 'Friendly' },
+    { question: 'culture', answer: 'Nomad', description: 'From the nomad clans.' },
+    { question: 'familyBackground', answer: 'Corporate', description: 'Raised in a corporate household.' },
+    { question: 'culture', answer: 'Streetkid' },
+    { question: 'culture', answer: 'Nomad' },
+  ]), [
+    {
+      question: 'culture',
+      answers: [
+        { answer: 'Nomad', description: 'From the nomad clans.' },
+        { answer: 'Streetkid' },
+      ],
+    },
+    { question: 'socialAttitude', answers: [{ answer: 'Friendly' }] },
+    {
+      question: 'familyBackground',
+      answers: [{ answer: 'Corporate', description: 'Raised in a corporate household.' }],
+    },
+    { question: 'goal', answers: [{ answer: 'Get rich' }] },
+  ])
 })
 
 test('character creation rejects unknown build paths', async () => {

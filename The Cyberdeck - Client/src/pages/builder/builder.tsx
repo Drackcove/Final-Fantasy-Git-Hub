@@ -1,6 +1,7 @@
 import { useEffect, useState, SubmitEvent } from 'react'
 import type { Character } from '../../models/character/character_models'
 import type { CharacterBuildField } from '../../models/character/character_options'
+import type { LifePathQuestion } from '../../models/character/life_path_question'
 import type { RoleOption } from '../../models/role/role'
 import { AuthState } from '../../auth/auth'
 import CharacterHeader from '../../components/character_header.tsx'
@@ -11,9 +12,24 @@ import {
   CHARACTER_STAT_NAMES,
 } from '../../models/character/character_options'
 
+const LIFE_PATH_QUESTION_LABELS: Record<string, string> = {
+  culture: 'Cultural Origins',
+  personality: 'Your Personality',
+  style: 'Clothing Style',
+  hairstyle: 'Hair Style',
+  valuedPerson: 'Most Valued Person in Your Life?',
+  values: 'What Do You Value Most?',
+  socialAttitude: 'How Do You Feel About Most People?',
+  valuedPossesion: 'Most Valued Posession You Own?',
+  familyBackground: 'Original Background',
+  environment: 'Childhood Environment',
+  crisis: 'Family Crisis',
+}
+
 function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characterId: string }) {
   const [character, setCharacter] = useState<Character | null>(null)
   const [roles, setRoles] = useState<RoleOption[]>([])
+  const [lifePathQuestions, setLifePathQuestions] = useState<LifePathQuestion[]>([])
   const [buildData, setBuildData] = useState<NonNullable<Character['buildData']>>({})
   const [step, setStep] = useState(1)
   const [loading, setLoading] = useState(true)
@@ -25,18 +41,20 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
 
     async function loadCharacter() {
       try {
-        const [response, rolesResponse] = await Promise.all([
+        const [response, rolesResponse, questionsResponse] = await Promise.all([
           fetch(`/api/characters/${encodeURIComponent(characterId)}`),
           fetch('/api/roles'),
+          fetch('/api/lifepath-questions'),
         ])
-        if (response.status === 401 || rolesResponse.status === 401) {
+        if (response.status === 401 || rolesResponse.status === 401 || questionsResponse.status === 401) {
           window.location.replace('/login')
           return
         }
 
-        const [result, rolesResult] = await Promise.all([
+        const [result, rolesResult, questionsResult] = await Promise.all([
           response.json() as Promise<{ character?: Character; error?: string }>,
           rolesResponse.json() as Promise<{ roles?: RoleOption[]; error?: string }>,
+          questionsResponse.json() as Promise<{ questions?: LifePathQuestion[]; error?: string }>,
         ])
         if (!response.ok || !result.character) {
           throw new Error(result.error || 'Could not load this character draft.')
@@ -44,7 +62,10 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
         if (!rolesResponse.ok) {
           throw new Error(rolesResult.error || 'Could not load your role options.')
         }
-        if (!rolesResult.roles?.length) {
+        if (!questionsResponse.ok) {
+          throw new Error(questionsResult.error || 'Could not load Lifepath questions.')
+        }
+        if ((result.character.buildStep ?? 1) === 1 && !rolesResult.roles?.length) {
           throw new Error('No roles are available in your role collection.')
         }
         if (result.character.buildStatus !== 'in-progress') {
@@ -53,7 +74,8 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
         }
         if (active) {
           setCharacter(result.character)
-          setRoles(rolesResult.roles)
+          setRoles(rolesResult.roles ?? [])
+          setLifePathQuestions(questionsResult.questions ?? [])
           setBuildData(result.character.buildData ?? {})
           setStep(Math.min(Math.max(result.character.buildStep ?? 1, 1), 8))
         }
@@ -74,12 +96,33 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
 
   const selectedRole = roles.find((role) => role.name === buildData.role?.role) ?? null
   const currentStep = CHARACTER_BUILD_STEPS[step - 1]
+  const lifePathAnswers = buildData.lifepath?.answers
 
   function updateField(field: CharacterBuildField, key: string, value: string) {
     setBuildData((current) => ({
       ...current,
       [field]: { ...(current[field] ?? {}), [key]: value },
     }))
+  }
+
+  function selectedLifePathAnswer(question: string) {
+    if (typeof lifePathAnswers !== 'object' || lifePathAnswers === null) return ''
+    const answer = (lifePathAnswers as Record<string, unknown>)[question]
+    return typeof answer === 'string' ? answer : ''
+  }
+
+  function updateLifePathAnswer(question: string, answer: string) {
+    setBuildData((current) => {
+      const currentAnswers = current.lifepath?.answers
+      const answers = typeof currentAnswers === 'object' && currentAnswers !== null
+        ? { ...(currentAnswers as Record<string, unknown>) }
+        : {}
+      answers[question] = answer
+      return {
+        ...current,
+        lifepath: { ...(current.lifepath ?? {}), answers },
+      }
+    })
   }
 
   async function saveStep(continueAfterSave: boolean) {
@@ -215,14 +258,47 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
                 </fieldset>
               )}
               {step === 2 && (
-                <label className="character-step-field">
-                  Lifepath notes
-                  <textarea
-                    onChange={(event) => updateField('lifepath', 'notes', event.target.value)}
-                    placeholder="Lifepath details will be added here."
-                    value={textValue('lifepath')}
-                  />
-                </label>
+                <section aria-label="Lifepath questions" className="character-lifepath-questions">
+                  {lifePathQuestions.length ? (
+                    lifePathQuestions.map(({ question, answers }) => {
+                      const selectedAnswer = answers.find(({ answer }) => answer === selectedLifePathAnswer(question))
+                      return (
+                        <div className="character-lifepath-question" key={question}>
+                          <label htmlFor={`lifepath-${question}`}>
+                            {LIFE_PATH_QUESTION_LABELS[question] ?? question.replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase())}
+                          </label>
+                          <div className="character-lifepath-question__controls">
+                            <select
+                              id={`lifepath-${question}`}
+                              onChange={(event) => updateLifePathAnswer(question, event.target.value)}
+                              required
+                              value={selectedLifePathAnswer(question)}
+                            >
+                              <option disabled value="">Choose an answer</option>
+                              {answers.map(({ answer }) => <option key={answer} value={answer}>{answer}</option>)}
+                            </select>
+                            <button
+                              disabled={!answers.length}
+                              onClick={() => updateLifePathAnswer(question, answers[Math.floor(Math.random() * answers.length)].answer)}
+                              type="button"
+                            >
+                              Choose at random
+                            </button>
+                          </div>
+                          {question === 'familyBackground' && selectedAnswer?.description && (
+                            <p aria-live="polite" className="character-lifepath-question__description">
+                              {selectedAnswer.description}
+                            </p>
+                          )}
+                        </div>
+                      )
+                    })
+                  ) : (
+                    <p className="character-step-hint">
+                      No Lifepath questions are configured yet. Add options to the `lifePathQuestions` collection.
+                    </p>
+                  )}
+                </section>
               )}
               {step === 3 && (
                 <fieldset className="character-stat-fieldset">

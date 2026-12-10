@@ -1,6 +1,9 @@
 import 'dotenv/config'
 import { MongoClient } from 'mongodb'
 import type { CharacterDocument } from './models/character.js'
+import type { CharacterLifePathDocument } from './models/character-lifepath.js'
+import type { CharacterLifePathNpcDocument } from './models/character-lifepath-npc.js'
+import type { LifePathQuestionDocument } from './models/life-path-question.js'
 import type { RoleDocument } from './models/role.js'
 import type { UserDocument } from './models/user.js'
 
@@ -24,10 +27,25 @@ export function getRolesCollection() {
   return mongoClient.db(databaseName).collection<RoleDocument>('roles')
 }
 
+export function getCharacterLifePathCollection() {
+  return mongoClient.db(databaseName).collection<CharacterLifePathDocument>('charLifePath')
+}
+
+export function getCharacterLifePathNpcsCollection() {
+  return mongoClient.db(databaseName).collection<CharacterLifePathNpcDocument>('charLifePathNPCS')
+}
+
+export function getLifePathQuestionsCollection() {
+  return mongoClient.db(databaseName).collection<LifePathQuestionDocument>('lifePathQuestions')
+}
+
 export async function connectToMongo() {
   await mongoClient.connect()
   const users = getUsersCollection()
   await users.createIndex({ email: 1 }, { unique: true })
   await users.createIndex({ username: 1 }, { unique: true })
   await getCharactersCollection().createIndex({ ownerId: 1, createdAt: -1 })
+  await getCharacterLifePathCollection().createIndex({ characterId: 1 })
+  await getCharacterLifePathNpcsCollection().createIndex({ characterId: 1 })
+  await getLifePathQuestionsCollection().createIndex({ question: 1, answer: 1 })
 }

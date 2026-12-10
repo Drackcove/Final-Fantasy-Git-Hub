@@ -2,8 +2,18 @@ import express from 'express'
 import { MongoServerError, ObjectId } from 'mongodb'
 import { ExpressAuth, getSession } from '@auth/express'
 import { authConfig } from './auth.js'
-import { getCharactersCollection, getRolesCollection, getUsersCollection } from './db.js'
+import {
+  getCharacterLifePathCollection,
+  getCharactersCollection,
+  getLifePathQuestionsCollection,
+  getRolesCollection,
+  getUsersCollection,
+} from './db.js'
 import type { CharacterBuildMethod } from './models/character.js'
+import {
+  characterLifePathFields,
+  groupLifePathQuestionOptions,
+} from './models/life-path-question.js'
 import { hashPassword } from './password.js'
 
 const characterBuildMethods = new Set<string>([
@@ -192,6 +202,23 @@ export function createApp() {
     })
   }))
 
+  app.get('/api/lifepath-questions', asyncHandler(async (req, res) => {
+    const user = await getAuthenticatedUser(req)
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' })
+      return
+    }
+
+    const questions = await getLifePathQuestionsCollection()
+      .find(
+        { question: { $in: characterLifePathFields }, answer: { $type: 'string', $ne: '' } },
+        { projection: { _id: 0, question: 1, answer: 1, description: 1 } },
+      )
+      .sort({ question: 1, answer: 1 })
+      .toArray()
+    res.json({ questions: groupLifePathQuestionOptions(questions) })
+  }))
+
   app.get('/api/characters', asyncHandler(async (req, res) => {
     const user = await getAuthenticatedUser(req)
     if (!user) {
@@ -344,6 +371,51 @@ export function createApp() {
         stepData.role = roleName
       }
 
+      if (step === 2) {
+        const answers = stepData.answers ?? {}
+        if (typeof answers !== 'object' || answers === null || Array.isArray(answers)) {
+          res.status(400).json({ error: 'Choose an answer for each Lifepath question.' })
+          return
+        }
+
+        const selectedAnswers = answers as Record<string, unknown>
+        const fields = Object.keys(selectedAnswers)
+        if (fields.some((question) => !characterLifePathFields.some((field) => field === question))) {
+          res.status(400).json({ error: 'One or more Lifepath fields are invalid.' })
+          return
+        }
+
+        const configuredQuestions = await getLifePathQuestionsCollection().distinct(
+          'question',
+          {
+            question: { $in: characterLifePathFields },
+            answer: { $type: 'string', $ne: '' },
+          },
+        )
+        if (configuredQuestions.some((question) => typeof question === 'string' && !(question in selectedAnswers))) {
+          res.status(400).json({ error: 'Choose an answer for each Lifepath question.' })
+          return
+        }
+
+        for (const [question, answer] of Object.entries(selectedAnswers)) {
+          if (typeof answer !== 'string' || answer.length > 1000) {
+            res.status(400).json({ error: 'A Lifepath answer is invalid.' })
+            return
+          }
+
+          const optionExists = await getLifePathQuestionsCollection().findOne(
+            { question, answer },
+            { projection: { _id: 1 } },
+          )
+          if (!optionExists) {
+            res.status(400).json({ error: `Choose a listed option for ${question}.` })
+            return
+          }
+        }
+
+        stepData.answers = selectedAnswers
+      }
+
       const nextStep = step === currentStep ? Math.min(step + 1, 8) : currentStep
       const updateFields: Record<string, unknown> = {
         [`buildData.${field}`]: stepData,
@@ -360,6 +432,25 @@ export function createApp() {
       if (result.modifiedCount !== 1) {
         res.status(409).json({ error: 'Character progress changed. Reload and try again.' })
         return
+      }
+
+      if (step === 2) {
+        const selectedAnswers = stepData.answers as Record<string, string>
+        const fields = Object.keys(selectedAnswers)
+        if (fields.length) {
+          const selectedFields = new Set(fields)
+          const defaults = Object.fromEntries(
+            characterLifePathFields
+              .filter((question) => !selectedFields.has(question))
+              .map((question) => [question, '']),
+          )
+          const lifePathFields = Object.fromEntries(Object.entries(selectedAnswers))
+          await getCharacterLifePathCollection().updateOne(
+            { characterId: id },
+            { $set: lifePathFields, $setOnInsert: { characterId: id, ...defaults } },
+            { upsert: true },
+          )
+        }
       }
 
       res.json({

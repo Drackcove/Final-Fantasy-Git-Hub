@@ -14,6 +14,10 @@ Keep `.env` local and do not put server secrets in the client project.
 
 The character builder reads global role options from the `role` collection. Each role document contains `name`, `image`, and `roleAbility`; role choices are validated against that collection before the character step is saved.
 
+Typed collection accessors are also available for `charLifePath` and `charLifePathNPCS`. Both record types require a `characterId` MongoDB ObjectId that references the owning document in `characters`; indexes support looking up each character's lifepath and NPCs. Lifepath records also contain `culture`, `personaility`, `style`, `hairstyle`, `values`, `socialAttitude`, `valuedPerson`, `valuedPossesion`, `familyBackground`, `environment`, `crisis`, and `goal`. Lifepath NPC records also contain `name`, `type`, and `description`.
+
+The global `lifePathQuestions` collection stores one `{ question, answer }` document per option. Use a `question` value matching a `charLifePath` field and an `answer` string for each option. The authenticated `/api/lifepath-questions` endpoint groups answers by field for the builder; NPC-targeted questions (for example, `npc.type`) are excluded until NPC lifepath questions are added to the builder.
+
 ## Checks
 
 - `npm test` runs API and password tests.
