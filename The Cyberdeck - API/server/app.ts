@@ -7,6 +7,7 @@ import {
   getCharactersCollection,
   getLifePathQuestionsCollection,
   getRolesCollection,
+  getStatTemplatesCollection,
   getUsersCollection,
 } from './db.js'
 import type { CharacterBuildMethod } from './models/character.js'
@@ -14,6 +15,14 @@ import {
   characterLifePathFields,
   groupLifePathQuestionOptions,
 } from './models/life-path-question.js'
+import {
+  areCharacterStatValuesEqual,
+  assignCharacterStats,
+  getCompleteStatValues,
+  hasCompleteStatValues,
+  parseCompletePackageStatValues,
+  StatTemplateSelectionError,
+} from './models/stat-template.js'
 import { hashPassword } from './password.js'
 
 const characterBuildMethods = new Set<string>([
@@ -318,8 +327,13 @@ export function createApp() {
         return
       }
 
-      const body = req.body as { step?: unknown; data?: unknown } | null
+      const body = req.body as {
+        step?: unknown
+        data?: unknown
+        continueAfterSave?: unknown
+      } | null
       const step = body?.step
+      const continueAfterSave = body?.continueAfterSave !== false
       const field = typeof step === 'number' ? characterBuildFields.get(step) : undefined
       const data = body?.data
       if (
@@ -354,6 +368,35 @@ export function createApp() {
         return
       }
 
+      let completePackageStats: ReturnType<typeof parseCompletePackageStatValues> = null
+      if (step === 3 && character.creationMethod === 'complete-package') {
+        completePackageStats = parseCompletePackageStatValues(stepData.values)
+        if (!completePackageStats && continueAfterSave) {
+          res.status(400).json({
+            error: 'Allocate exactly 62 points, with each stat between 2 and 8, before continuing.',
+          })
+          return
+        }
+        if (completePackageStats) stepData.values = completePackageStats
+      }
+
+      if (
+        step === 3 &&
+        (character.creationMethod === 'streetrat' || character.creationMethod === 'edgerunner')
+      ) {
+        const assignedStats = getCompleteStatValues(character.buildData?.statistics)
+        if (!assignedStats) {
+          res.status(409).json({ error: 'Reroll the assigned stats before saving this step.' })
+          return
+        }
+        if (!areCharacterStatValuesEqual(stepData.values, assignedStats)) {
+          res.status(400).json({ error: 'Randomly assigned stats cannot be edited. Use the reroll button instead.' })
+          return
+        }
+        stepData.values = assignedStats
+      }
+
+      let selectedRoleName: string | undefined
       if (step === 1) {
         if (!isRoleName(stepData.role)) {
           res.status(400).json({ error: 'Choose a valid character role.' })
@@ -361,6 +404,7 @@ export function createApp() {
         }
 
         const roleName = stepData.role.trim()
+        selectedRoleName = roleName
         const role = await getRolesCollection().findOne({
           name: roleName,
         }, { projection: { _id: 1 } })
@@ -369,6 +413,25 @@ export function createApp() {
           return
         }
         stepData.role = roleName
+      }
+
+      let assignedStats: Record<string, number> | undefined
+      if (
+        step === 1 &&
+        selectedRoleName &&
+        (character.creationMethod === 'streetrat' || character.creationMethod === 'edgerunner') &&
+        (character.role !== selectedRoleName || !hasCompleteStatValues(character.buildData?.statistics))
+      ) {
+        const templates = await getStatTemplatesCollection().find({ role: selectedRoleName }).toArray()
+        try {
+          assignedStats = assignCharacterStats(templates, character.creationMethod)
+        } catch (error) {
+          if (error instanceof StatTemplateSelectionError) {
+            res.status(409).json({ error: error.message })
+            return
+          }
+          throw error
+        }
       }
 
       if (step === 2) {
@@ -416,13 +479,17 @@ export function createApp() {
         stepData.answers = selectedAnswers
       }
 
-      const nextStep = step === currentStep ? Math.min(step + 1, 8) : currentStep
+      const nextStep = step === currentStep &&
+        !(step === 3 && character.creationMethod === 'complete-package' && !completePackageStats)
+        ? Math.min(step + 1, 8)
+        : currentStep
       const updateFields: Record<string, unknown> = {
         [`buildData.${field}`]: stepData,
         buildStep: nextStep,
         updatedAt: new Date(),
       }
       if (step === 1) updateFields.role = stepData.role
+      if (assignedStats) updateFields['buildData.statistics'] = { values: assignedStats }
       if (step === 8) updateFields.buildStatus = 'complete'
 
       const result = await characters.updateOne(
@@ -456,7 +523,67 @@ export function createApp() {
       res.json({
         buildStatus: step === 8 ? 'complete' : 'in-progress',
         buildStep: nextStep,
+        ...(assignedStats ? { statistics: assignedStats } : {}),
       })
+    }),
+  )
+
+  app.post(
+    '/api/characters/:id/builder/reroll-stats',
+    requireSameOrigin,
+    asyncHandler(async (req, res) => {
+      const user = await getAuthenticatedUser(req)
+      if (!user) {
+        res.status(401).json({ error: 'Sign in required.' })
+        return
+      }
+
+      if (!ObjectId.isValid(req.params.id)) {
+        res.status(404).json({ error: 'Character not found.' })
+        return
+      }
+
+      const id = new ObjectId(req.params.id)
+      const character = await getCharactersCollection().findOne({ _id: id, ownerId: user._id })
+      if (!character) {
+        res.status(404).json({ error: 'Character not found.' })
+        return
+      }
+      if (character.buildStatus === 'complete') {
+        res.status(409).json({ error: 'This character build is already complete.' })
+        return
+      }
+      if (character.creationMethod !== 'streetrat' && character.creationMethod !== 'edgerunner') {
+        res.status(409).json({ error: 'Only Streetrat and Edgerunner stats can be rerolled.' })
+        return
+      }
+      if (!character.role) {
+        res.status(409).json({ error: 'Choose a role before rerolling stats.' })
+        return
+      }
+
+      const templates = await getStatTemplatesCollection().find({ role: character.role }).toArray()
+      let statistics: Record<string, number>
+      try {
+        statistics = assignCharacterStats(templates, character.creationMethod)
+      } catch (error) {
+        if (error instanceof StatTemplateSelectionError) {
+          res.status(409).json({ error: error.message })
+          return
+        }
+        throw error
+      }
+
+      const result = await getCharactersCollection().updateOne(
+        { _id: id, ownerId: user._id, buildStatus: { $ne: 'complete' } },
+        { $set: { 'buildData.statistics': { values: statistics }, updatedAt: new Date() } },
+      )
+      if (result.matchedCount !== 1) {
+        res.status(409).json({ error: 'Character progress changed. Reload and try again.' })
+        return
+      }
+
+      res.json({ statistics })
     }),
   )
 

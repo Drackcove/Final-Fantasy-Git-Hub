@@ -1,6 +1,13 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { groupLifePathQuestionOptions } from './models/life-path-question.js'
+import {
+  areCharacterStatValuesEqual,
+  assignCharacterStats,
+  CHARACTER_STAT_NAMES,
+  parseCompletePackageStatValues,
+  type StatTemplateDocument,
+} from './models/stat-template.js'
 
 process.env.AUTH_SECRET = 'test-secret-with-more-than-thirty-two-characters'
 process.env.AUTH_TRUST_HOST = 'true'
@@ -40,6 +47,13 @@ test('character routes require an authenticated session', async () => {
   const lifePathQuestionsResponse = await fetch(`${baseUrl}/api/lifepath-questions`)
   assert.equal(lifePathQuestionsResponse.status, 401)
   assert.deepEqual(await lifePathQuestionsResponse.json(), { error: 'Sign in required.' })
+
+  const rerollStatsResponse = await fetch(`${baseUrl}/api/characters/507f1f77bcf86cd799439011/builder/reroll-stats`, {
+    method: 'POST',
+    headers: { origin: baseUrl },
+  })
+  assert.equal(rerollStatsResponse.status, 401)
+  assert.deepEqual(await rerollStatsResponse.json(), { error: 'Sign in required.' })
 
   const listResponse = await fetch(`${baseUrl}/api/characters`)
   assert.equal(listResponse.status, 401)
@@ -105,6 +119,79 @@ test('Lifepath options are grouped by field and duplicate answers are removed', 
     },
     { question: 'goal', answers: [{ answer: 'Get rich' }] },
   ])
+})
+
+function statTemplate(roll: number): StatTemplateDocument {
+  return {
+    role: 'Solo',
+    roll,
+    INT: roll,
+    REF: roll,
+    DEX: roll,
+    TECH: roll,
+    COOL: roll,
+    WILL: roll,
+    LUCK: roll,
+    MOVE: roll,
+    BODY: roll,
+    EMP: roll,
+  } as StatTemplateDocument
+}
+
+test('Streetrat assigns every stat from one randomly selected role template', () => {
+  const stats = assignCharacterStats(
+    [statTemplate(1), statTemplate(2)],
+    'streetrat',
+    () => 0.99,
+  )
+
+  assert.deepEqual(Object.values(stats), Array(10).fill(2))
+})
+
+test('Edgerunner assigns stats in order without reusing a template roll', () => {
+  const stats = assignCharacterStats(
+    Array.from({ length: 10 }, (_, index) => statTemplate(index + 1)),
+    'edgerunner',
+    () => 0,
+  )
+
+  assert.deepEqual(Object.keys(stats), [...CHARACTER_STAT_NAMES])
+  assert.deepEqual(Object.values(stats), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  assert.throws(
+    () => assignCharacterStats(Array.from({ length: 9 }, (_, index) => statTemplate(index + 1)), 'edgerunner'),
+    /at least 10 valid templates with distinct roll values/,
+  )
+})
+
+test('Complete Package allocations require all stats in range and exactly 62 points', () => {
+  const validAllocation = {
+    INT: 8,
+    REF: 8,
+    DEX: 8,
+    TECH: 8,
+    COOL: 8,
+    WILL: 8,
+    LUCK: 4,
+    MOVE: 4,
+    BODY: 3,
+    EMP: 3,
+  }
+
+  assert.deepEqual(
+    parseCompletePackageStatValues(
+      Object.fromEntries(Object.entries(validAllocation).map(([stat, value]) => [stat, String(value)])),
+    ),
+    validAllocation,
+  )
+  assert.equal(parseCompletePackageStatValues({ ...validAllocation, EMP: 2 }), null)
+  assert.equal(parseCompletePackageStatValues({ ...validAllocation, INT: 1 }), null)
+  assert.equal(parseCompletePackageStatValues({ ...validAllocation, INT: 9 }), null)
+  assert.equal(parseCompletePackageStatValues({ ...validAllocation, EMP: undefined }), null)
+  assert.equal(areCharacterStatValuesEqual(validAllocation, validAllocation), true)
+  assert.equal(areCharacterStatValuesEqual(
+    validAllocation,
+    { ...validAllocation, EMP: 4 },
+  ), false)
 })
 
 test('character creation rejects unknown build paths', async () => {

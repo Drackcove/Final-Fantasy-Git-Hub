@@ -18,6 +18,12 @@ Typed collection accessors are also available for `charLifePath` and `charLifePa
 
 The global `lifePathQuestions` collection stores one `{ question, answer }` document per option. Use a `question` value matching a `charLifePath` field and an `answer` string for each option. The authenticated `/api/lifepath-questions` endpoint groups answers by field for the builder; NPC-targeted questions (for example, `npc.type`) are excluded until NPC lifepath questions are added to the builder.
 
+The `statTemplates` collection stores role-specific records with a numeric `roll` and numeric `INT`, `REF`, `DEX`, `TECH`, `COOL`, `WILL`, `LUCK`, `MOVE`, `BODY`, and `EMP` values. Streetrat selects one matching-role record for all stats. Edgerunner selects a matching-role record for each stat in that order without reusing a `roll` value, so each role needs at least 10 distinct valid roll values.
+
+Streetrat and Edgerunner stats are read-only in the builder and can be regenerated with the reroll action, which uses the same method for the character's selected role.
+
+Complete Package characters must allocate exactly 62 points across all 10 stats, with each stat between 2 and 8 inclusive, before advancing past the statistics step.
+
 ## Checks
 
 - `npm test` runs API and password tests.

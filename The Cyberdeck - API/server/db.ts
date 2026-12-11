@@ -5,6 +5,7 @@ import type { CharacterLifePathDocument } from './models/character-lifepath.js'
 import type { CharacterLifePathNpcDocument } from './models/character-lifepath-npc.js'
 import type { LifePathQuestionDocument } from './models/life-path-question.js'
 import type { RoleDocument } from './models/role.js'
+import type { StatTemplateDocument } from './models/stat-template.js'
 import type { UserDocument } from './models/user.js'
 
 const mongoUri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017'
@@ -39,6 +40,10 @@ export function getLifePathQuestionsCollection() {
   return mongoClient.db(databaseName).collection<LifePathQuestionDocument>('lifePathQuestions')
 }
 
+export function getStatTemplatesCollection() {
+  return mongoClient.db(databaseName).collection<StatTemplateDocument>('statTemplates')
+}
+
 export async function connectToMongo() {
   await mongoClient.connect()
   const users = getUsersCollection()
@@ -48,4 +53,5 @@ export async function connectToMongo() {
   await getCharacterLifePathCollection().createIndex({ characterId: 1 })
   await getCharacterLifePathNpcsCollection().createIndex({ characterId: 1 })
   await getLifePathQuestionsCollection().createIndex({ question: 1, answer: 1 })
+  await getStatTemplatesCollection().createIndex({ role: 1 })
 }

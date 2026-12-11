@@ -6,6 +6,9 @@ export const CHARACTER_BUILD_METHODS = [
 ] as const
 
 export const CHARACTER_STAT_NAMES = ['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'LUCK', 'MOVE', 'BODY', 'EMP'] as const
+export const COMPLETE_PACKAGE_STAT_POINTS = 62
+export const COMPLETE_PACKAGE_STAT_MIN = 2
+export const COMPLETE_PACKAGE_STAT_MAX = 8
 
 export const CHARACTER_BUILD_STEPS = [
   { field: 'role', title: 'Pick a role' },

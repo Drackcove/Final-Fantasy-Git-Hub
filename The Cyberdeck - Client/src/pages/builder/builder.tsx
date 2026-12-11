@@ -10,6 +10,9 @@ import CharacterRolePreview from '../../components/character_role_preview.tsx'
 import {
   CHARACTER_BUILD_STEPS,
   CHARACTER_STAT_NAMES,
+  COMPLETE_PACKAGE_STAT_MAX,
+  COMPLETE_PACKAGE_STAT_MIN,
+  COMPLETE_PACKAGE_STAT_POINTS,
 } from '../../models/character/character_options'
 
 const LIFE_PATH_QUESTION_LABELS: Record<string, string> = {
@@ -125,8 +128,57 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
     })
   }
 
+  async function rerollStats() {
+    if (
+      !character ||
+      (character.creationMethod !== 'streetrat' && character.creationMethod !== 'edgerunner')
+    ) {
+      return
+    }
+
+    setSaving(true)
+    setError('')
+    try {
+      const response = await fetch(
+        `/api/characters/${encodeURIComponent(character.id)}/builder/reroll-stats`,
+        { method: 'POST' },
+      )
+      if (response.status === 401) {
+        window.location.replace('/login')
+        return
+      }
+
+      const result = await response.json() as {
+        statistics?: Record<string, number>
+        error?: string
+      }
+      if (!response.ok) throw new Error(result.error || 'Could not reroll these stats.')
+      if (!result.statistics) throw new Error('The server did not return rerolled stats.')
+
+      setBuildData((current) => ({
+        ...current,
+        statistics: { ...(current.statistics ?? {}), values: result.statistics },
+      }))
+      setCharacter((current) => current ? {
+        ...current,
+        buildData: {
+          ...(current.buildData ?? {}),
+          statistics: { ...(current.buildData?.statistics ?? {}), values: result.statistics },
+        },
+      } : current)
+    } catch (rerollError) {
+      setError(rerollError instanceof Error ? rerollError.message : 'Could not reroll these stats.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   async function saveStep(continueAfterSave: boolean) {
     if (!character || !currentStep) return
+    if (step === 3 && isCompletePackage && continueAfterSave && !completePackageStatsValid) {
+      setError('Allocate exactly 62 points, with each stat between 2 and 8, before continuing.')
+      return
+    }
     if (step === 1 && !selectedRole) {
       if (!continueAfterSave) {
         window.location.assign('/characters')
@@ -143,7 +195,7 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
       const response = await fetch(`/api/characters/${encodeURIComponent(character.id)}/builder`, {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ step, data: stepData }),
+        body: JSON.stringify({ step, data: stepData, continueAfterSave }),
       })
       if (response.status === 401) {
         window.location.replace('/login')
@@ -153,9 +205,17 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
       const result = await response.json() as {
         buildStatus?: Character['buildStatus']
         buildStep?: number
+        statistics?: Record<string, number>
         error?: string
       }
       if (!response.ok) throw new Error(result.error || 'Could not save this character step.')
+
+      if (step === 1 && result.statistics) {
+        setBuildData((current) => ({
+          ...current,
+          statistics: { ...(current.statistics ?? {}), values: result.statistics },
+        }))
+      }
 
       if (step === 8) {
         window.location.assign(`/characters/${encodeURIComponent(character.id)}`)
@@ -188,6 +248,37 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
   }
 
   const savedStep = character?.buildStep ?? 1
+  const isCompletePackage = character?.creationMethod === 'complete-package'
+  const isRandomizedStatMethod =
+    character?.creationMethod === 'streetrat' || character?.creationMethod === 'edgerunner'
+  const statisticsValues = buildData.statistics?.values
+  const statisticsValueRecord = typeof statisticsValues === 'object' &&
+    statisticsValues !== null &&
+    !Array.isArray(statisticsValues)
+    ? statisticsValues as Record<string, unknown>
+    : {}
+  const completePackageStatValues = CHARACTER_STAT_NAMES.map((stat) => {
+    const rawValue = statisticsValueRecord[stat]
+    if (
+      (typeof rawValue !== 'number' && typeof rawValue !== 'string') ||
+      (typeof rawValue === 'string' && !rawValue.trim())
+    ) {
+      return null
+    }
+    const value = Number(rawValue)
+    return Number.isFinite(value) ? value : null
+  })
+  const allocatedStatPoints = completePackageStatValues.reduce<number>(
+    (total, value) => total + (value ?? 0),
+    0,
+  )
+  const completePackageStatsValid = completePackageStatValues.every((value) =>
+    value !== null &&
+    Number.isInteger(value) &&
+    value >= COMPLETE_PACKAGE_STAT_MIN &&
+    value <= COMPLETE_PACKAGE_STAT_MAX,
+  ) && allocatedStatPoints === COMPLETE_PACKAGE_STAT_POINTS
+
   const textValue = (field: CharacterBuildField) => {
     const value = buildData[field]?.notes
     return typeof value === 'string' ? value : ''
@@ -303,7 +394,23 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
               {step === 3 && (
                 <fieldset className="character-stat-fieldset">
                   <legend>Statistics</legend>
-                  <p className="character-step-hint">Stat allocations and point limits are placeholders for now.</p>
+                  <p className="character-step-hint">
+                    {isRandomizedStatMethod
+                      ? 'Stats were randomly assigned from templates for this role. Reroll to get another set.'
+                      : isCompletePackage
+                        ? 'Allocate 62 points across all 10 stats. Each stat must be between 2 and 8.'
+                        : 'Stat allocations and point limits are placeholders for now.'}
+                  </p>
+                  {isRandomizedStatMethod && (
+                    <button
+                      className="character-stat-reroll"
+                      disabled={saving}
+                      onClick={() => void rerollStats()}
+                      type="button"
+                    >
+                      {saving ? 'REROLLING…' : 'REROLL STATS'}
+                    </button>
+                  )}
                   <div className="character-stat-grid">
                     {CHARACTER_STAT_NAMES.map((stat) => {
                       const values = buildData.statistics?.values
@@ -314,7 +421,10 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
                         <label className="character-stat-field" key={stat}>
                           <span>{stat}</span>
                           <input
+                            disabled={isRandomizedStatMethod}
                             inputMode="numeric"
+                            max={isCompletePackage ? COMPLETE_PACKAGE_STAT_MAX : undefined}
+                            min={isCompletePackage ? COMPLETE_PACKAGE_STAT_MIN : undefined}
                             onChange={(event) => {
                               const currentValues = buildData.statistics?.values
                               const nextValues = typeof currentValues === 'object' && currentValues !== null
@@ -327,6 +437,7 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
                               }))
                             }}
                             placeholder="—"
+                            step={isCompletePackage ? 1 : undefined}
                             type="number"
                             value={typeof value === 'string' || typeof value === 'number' ? value : ''}
                           />
@@ -334,6 +445,14 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
                       )
                     })}
                   </div>
+                  {isCompletePackage && (
+                    <p aria-live="polite" className="character-step-hint" role="status">
+                      {allocatedStatPoints <= COMPLETE_PACKAGE_STAT_POINTS
+                        ? `${COMPLETE_PACKAGE_STAT_POINTS - allocatedStatPoints} points remaining`
+                        : `${allocatedStatPoints - COMPLETE_PACKAGE_STAT_POINTS} points over`}
+                      {completePackageStatsValid ? ' · All points allocated.' : ' · Assign exactly 62 points to continue.'}
+                    </p>
+                  )}
                 </fieldset>
               )}
               {step === 4 && (
@@ -363,7 +482,11 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
                     Save draft and exit
                   </button>
                 )}
-                <button className="character-create-submit" disabled={saving} type="submit">
+                <button
+                  className="character-create-submit"
+                  disabled={saving || (step === 3 && isCompletePackage && !completePackageStatsValid)}
+                  type="submit"
+                >
                   {saving ? 'SAVING…' : step === 8 ? 'FINISH & VIEW CHARACTER SHEET' : 'SAVE & CONTINUE'}
                 </button>
               </div>
