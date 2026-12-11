@@ -10,6 +10,9 @@ import {
   getLifePathQuestionsCollection,
   getRolesCollection,
   saveCharacterStatValues,
+  saveCharacterSkillValues,
+  getSkillsCollection,
+  getSkillVariantsCollection,
   getStatTemplatesCollection,
   getUsersCollection,
 } from './db.js'
@@ -18,6 +21,11 @@ import {
   characterLifePathFields,
   groupLifePathQuestionOptions,
 } from './models/life-path-question.js'
+import {
+  parseCharacterSkillValues,
+  type CharacterSkillValues,
+} from './models/character-skills.js'
+import { getSkillVariantNames, SKILL_VARIANT_COLLECTIONS } from './models/skill.js'
 import {
   areCharacterStatValuesEqual,
   assignCharacterStats,
@@ -216,6 +224,31 @@ export function createApp() {
     })
   }))
 
+  app.get('/api/skills', asyncHandler(async (req, res) => {
+    const user = await getAuthenticatedUser(req)
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' })
+      return
+    }
+
+    const skills = await getSkillsCollection()
+      .find(
+        {},
+        { projection: { _id: 0, name: 1, type: 1, description: 1, stat: 1, cost: 1 } },
+      )
+      .sort({ type: 1, name: 1 })
+      .toArray()
+    const variants = Object.fromEntries(
+      await Promise.all(
+        Object.entries(SKILL_VARIANT_COLLECTIONS).map(async ([skill, collectionName]) => {
+          const documents = await getSkillVariantsCollection(collectionName).find({}).toArray()
+          return [skill, getSkillVariantNames(documents)]
+        }),
+      ),
+    )
+    res.json({ skills, variants })
+  }))
+
   app.get('/api/lifepath-questions', asyncHandler(async (req, res) => {
     const user = await getAuthenticatedUser(req)
     if (!user) {
@@ -358,6 +391,16 @@ export function createApp() {
       }
 
       const stepData = data as Record<string, unknown>
+      let selectedSkillValues: CharacterSkillValues | null = null
+      if (step === 5) {
+        selectedSkillValues = parseCharacterSkillValues(stepData.values)
+        if (!selectedSkillValues) {
+          res.status(400).json({ error: 'Enter a numeric value for every skill.' })
+          return
+        }
+        stepData.values = selectedSkillValues
+      }
+
       const characters = getCharactersCollection()
       const id = new ObjectId(req.params.id)
       const character = await characters.findOne({ _id: id, ownerId: user._id })
@@ -510,6 +553,7 @@ export function createApp() {
       }
 
       const selectedStats = step === 3 ? parseCharacterStatValues(stepData.values) : null
+      if (selectedSkillValues) await saveCharacterSkillValues(id, selectedSkillValues)
       if (assignedStats) {
         await saveCharacterStatValues(id, assignedStats)
       } else if (selectedStats) {

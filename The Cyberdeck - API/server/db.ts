@@ -5,13 +5,24 @@ import type { CharacterDocument } from './models/character.js'
 import type { CharacterLifePathDocument } from './models/character-lifepath.js'
 import type { CharacterLifePathNpcDocument } from './models/character-lifepath-npc.js'
 import type { CharacterRoleDocument } from './models/character-role.js'
-import type { CharacterSkillsDocument } from './models/character-skills.js'
-import { createDefaultCharacterSkillValues } from './models/character-skills.js'
+import type {
+  CharacterSkillValues,
+  CharacterSkillsDocument,
+} from './models/character-skills.js'
+import {
+  createDefaultCharacterSkillValues,
+  MULTI_VERSION_CHARACTER_SKILL_NAMES,
+} from './models/character-skills.js'
 import type { CharacterStatsDocument } from './models/character-stats.js'
 import { createDefaultCharacterStatValues } from './models/character-stats.js'
 import type { CharacterStatusDocument } from './models/character-status.js'
 import type { LifePathQuestionDocument } from './models/life-path-question.js'
 import type { RoleDocument } from './models/role.js'
+import type {
+  SkillDocument,
+  SkillVariantCollectionName,
+  SkillVariantDocument,
+} from './models/skill.js'
 import {
   getCompleteStatValues,
   type CharacterStatValues,
@@ -37,6 +48,14 @@ export function getCharactersCollection() {
 }
 export function getRolesCollection() {
   return mongoClient.db(databaseName).collection<RoleDocument>('roles')
+}
+
+export function getSkillsCollection() {
+  return mongoClient.db(databaseName).collection<SkillDocument>('skills')
+}
+
+export function getSkillVariantsCollection(collectionName: SkillVariantCollectionName) {
+  return mongoClient.db(databaseName).collection<SkillVariantDocument>(collectionName)
 }
 
 export function getCharacterLifePathCollection() {
@@ -65,6 +84,31 @@ export async function ensureCharacterSkillRecords(characterId: ObjectId) {
         { $setOnInsert: { characterId, starting, ...values } },
         { upsert: true },
       ),
+    ),
+  )
+
+  const records = await skills.find({ characterId }).toArray()
+  await Promise.all(records.map(async (record) => {
+    const subskillsToInitialize = MULTI_VERSION_CHARACTER_SKILL_NAMES
+      .filter((skill) => !Array.isArray(record[skill]))
+    if (subskillsToInitialize.length) {
+      await skills.updateOne(
+        { _id: record._id },
+        { $set: Object.fromEntries(subskillsToInitialize.map((skill) => [skill, []])) },
+      )
+    }
+  }))
+}
+
+export async function saveCharacterSkillValues(
+  characterId: ObjectId,
+  values: CharacterSkillValues,
+) {
+  await ensureCharacterSkillRecords(characterId)
+  const skills = getCharacterSkillsCollection()
+  await Promise.all(
+    [true, false].map((starting) =>
+      skills.updateOne({ characterId, starting }, { $set: values }),
     ),
   )
 }
@@ -118,6 +162,7 @@ export async function connectToMongo() {
   await users.createIndex({ email: 1 }, { unique: true })
   await users.createIndex({ username: 1 }, { unique: true })
   await getCharactersCollection().createIndex({ ownerId: 1, createdAt: -1 })
+  await getSkillsCollection().createIndex({ type: 1, name: 1 })
   await getCharacterLifePathCollection().createIndex({ characterId: 1 })
   await getCharacterLifePathNpcsCollection().createIndex({ characterId: 1 })
   await getCharacterRolesCollection().createIndex({ characterId: 1 })

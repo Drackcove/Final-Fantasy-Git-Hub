@@ -70,12 +70,91 @@ export const CHARACTER_SKILL_NAMES = [
 ] as const
 
 export type CharacterSkillName = (typeof CHARACTER_SKILL_NAMES)[number]
-export type CharacterSkillValues = Record<CharacterSkillName, number>
+export const MULTI_VERSION_CHARACTER_SKILL_NAMES = [
+  'Language',
+  'Local Expert',
+  'Science',
+  'Play Instrument',
+  'Martial Arts',
+] as const
+
+export type MultiVersionCharacterSkillName = (typeof MULTI_VERSION_CHARACTER_SKILL_NAMES)[number]
+export type CharacterSkillSubskillValue = {
+  name: string
+  value: number
+}
+export type CharacterSkillValues =
+  Omit<Record<CharacterSkillName, number>, MultiVersionCharacterSkillName> &
+  Record<MultiVersionCharacterSkillName, CharacterSkillSubskillValue[]>
+
+function isMultiVersionSkill(
+  skill: CharacterSkillName,
+): skill is MultiVersionCharacterSkillName {
+  return MULTI_VERSION_CHARACTER_SKILL_NAMES.some((multiVersionSkill) => multiVersionSkill === skill)
+}
 
 export function createDefaultCharacterSkillValues(): CharacterSkillValues {
   const values = {} as CharacterSkillValues
-  for (const skill of CHARACTER_SKILL_NAMES) values[skill] = 0
+  for (const skill of CHARACTER_SKILL_NAMES) {
+    if (isMultiVersionSkill(skill)) values[skill] = []
+    else values[skill] = 0
+  }
   return values
+}
+
+function parseCharacterSubskillValues(value: unknown): CharacterSkillSubskillValue[] | null {
+  if (!Array.isArray(value)) return null
+
+  const subskills: CharacterSkillSubskillValue[] = []
+  const names = new Set<string>()
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null
+    const rawEntry = entry as Record<string, unknown>
+    const name = typeof rawEntry.name === 'string' ? rawEntry.name.trim() : ''
+    const rawValue = rawEntry.value
+    if (
+      !name ||
+      names.has(name.toLocaleLowerCase()) ||
+      (typeof rawValue !== 'number' && typeof rawValue !== 'string') ||
+      (typeof rawValue === 'string' && !rawValue.trim())
+    ) {
+      return null
+    }
+
+    const skillValue = Number(rawValue)
+    if (!Number.isFinite(skillValue)) return null
+    names.add(name.toLocaleLowerCase())
+    subskills.push({ name, value: skillValue })
+  }
+  return subskills
+}
+
+export function parseCharacterSkillValues(value: unknown): CharacterSkillValues | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+
+  const rawValues = value as Record<string, unknown>
+  const skills = {} as CharacterSkillValues
+  for (const skill of CHARACTER_SKILL_NAMES) {
+    const rawValue = rawValues[skill]
+    if (isMultiVersionSkill(skill)) {
+      const subskills = parseCharacterSubskillValues(rawValue)
+      if (!subskills) return null
+      skills[skill] = subskills
+      continue
+    }
+
+    if (
+      (typeof rawValue !== 'number' && typeof rawValue !== 'string') ||
+      (typeof rawValue === 'string' && !rawValue.trim())
+    ) {
+      return null
+    }
+
+    const skillValue = Number(rawValue)
+    if (!Number.isFinite(skillValue)) return null
+    skills[skill] = skillValue
+  }
+  return skills
 }
 
 export type CharacterSkillsDocument = Document & {

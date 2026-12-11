@@ -68,7 +68,22 @@ export const CHARACTER_SKILL_NAMES = [
 ] as const
 
 export type CharacterSkillName = (typeof CHARACTER_SKILL_NAMES)[number]
-export type CharacterSkillValues = Record<CharacterSkillName, number>
+export const MULTI_VERSION_CHARACTER_SKILL_NAMES = [
+  'Language',
+  'Local Expert',
+  'Science',
+  'Play Instrument',
+  'Martial Arts',
+] as const
+
+export type MultiVersionCharacterSkillName = (typeof MULTI_VERSION_CHARACTER_SKILL_NAMES)[number]
+export type CharacterSkillSubskillValue = {
+  name: string
+  value: number
+}
+export type CharacterSkillValues =
+  Omit<Record<CharacterSkillName, number>, MultiVersionCharacterSkillName> &
+  Record<MultiVersionCharacterSkillName, CharacterSkillSubskillValue[]>
 
 export type CharacterSkills = {
   starting: boolean

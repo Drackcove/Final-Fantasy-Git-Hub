@@ -3,6 +3,14 @@ import type { Character } from '../../models/character/character_models'
 import type { CharacterBuildField } from '../../models/character/character_options'
 import type { LifePathQuestion } from '../../models/character/life_path_question'
 import type { RoleOption } from '../../models/role/role'
+import {
+  CHARACTER_SKILL_NAMES,
+  MULTI_VERSION_CHARACTER_SKILL_NAMES,
+  type CharacterSkillSubskillValue,
+  type MultiVersionCharacterSkillName,
+} from '../../models/character/character_skills'
+import { groupSkillsByType } from '../../models/skill/skill'
+import type { Skill, SkillVariantOptions } from '../../models/skill/skill'
 import { AuthState } from '../../auth/auth'
 import CharacterHeader from '../../components/character_header.tsx'
 import CharacterRolePreview from '../../components/character_role_preview.tsx'
@@ -49,6 +57,56 @@ function getNumericStatValue(values: unknown, stat: string): number | undefined 
   return Number.isFinite(value) ? value : undefined
 }
 
+function getNumericSkillValue(values: unknown, skill: string): number {
+  if (typeof values !== 'object' || values === null || Array.isArray(values)) return 0
+  const rawValue = (values as Record<string, unknown>)[skill]
+  if (
+    (typeof rawValue !== 'number' && typeof rawValue !== 'string') ||
+    (typeof rawValue === 'string' && !rawValue.trim())
+  ) {
+    return 0
+  }
+  const value = Number(rawValue)
+  return Number.isFinite(value) ? value : 0
+}
+
+function getSkillValueRecord(values: unknown): Record<string, unknown> {
+  return typeof values === 'object' && values !== null && !Array.isArray(values)
+    ? values as Record<string, unknown>
+    : {}
+}
+
+function isMultiVersionSkill(skill: string): skill is MultiVersionCharacterSkillName {
+  return MULTI_VERSION_CHARACTER_SKILL_NAMES.some((multiVersionSkill) => multiVersionSkill === skill)
+}
+
+function getSkillSubskillValues(
+  values: unknown,
+  skill: MultiVersionCharacterSkillName,
+): CharacterSkillSubskillValue[] {
+  if (typeof values !== 'object' || values === null || Array.isArray(values)) return []
+  const rawSubskills = (values as Record<string, unknown>)[skill]
+  if (!Array.isArray(rawSubskills)) return []
+
+  return rawSubskills.flatMap((rawSubskill) => {
+    if (typeof rawSubskill !== 'object' || rawSubskill === null || Array.isArray(rawSubskill)) {
+      return []
+    }
+    const subskill = rawSubskill as Record<string, unknown>
+    const name = typeof subskill.name === 'string' ? subskill.name : ''
+    const value = typeof subskill.value === 'number' ? subskill.value : Number(subskill.value)
+    return name && Number.isFinite(value) ? [{ name, value }] : []
+  }).sort((first, second) => first.name.localeCompare(second.name))
+}
+
+const EMPTY_SKILL_VARIANTS: SkillVariantOptions = {
+  Language: [],
+  'Local Expert': [],
+  Science: [],
+  'Play Instrument': [],
+  'Martial Arts': [],
+}
+
 function calculateDerivedStats(
   body: number | undefined,
   will: number | undefined,
@@ -67,6 +125,9 @@ function calculateDerivedStats(
 function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characterId: string }) {
   const [character, setCharacter] = useState<Character | null>(null)
   const [roles, setRoles] = useState<RoleOption[]>([])
+  const [skills, setSkills] = useState<Skill[]>([])
+  const [skillVariants, setSkillVariants] = useState<SkillVariantOptions>(EMPTY_SKILL_VARIANTS)
+  const [pendingSubskillNames, setPendingSubskillNames] = useState<Record<string, string>>({})
   const [lifePathQuestions, setLifePathQuestions] = useState<LifePathQuestion[]>([])
   const [buildData, setBuildData] = useState<NonNullable<Character['buildData']>>({})
   const [step, setStep] = useState(1)
@@ -84,20 +145,31 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
 
     async function loadCharacter() {
       try {
-        const [response, rolesResponse, questionsResponse] = await Promise.all([
+        const [response, rolesResponse, questionsResponse, skillsResponse] = await Promise.all([
           fetch(`/api/characters/${encodeURIComponent(characterId)}`),
           fetch('/api/roles'),
           fetch('/api/lifepath-questions'),
+          fetch('/api/skills'),
         ])
-        if (response.status === 401 || rolesResponse.status === 401 || questionsResponse.status === 401) {
+        if (
+          response.status === 401 ||
+          rolesResponse.status === 401 ||
+          questionsResponse.status === 401 ||
+          skillsResponse.status === 401
+        ) {
           window.location.replace('/login')
           return
         }
 
-        const [result, rolesResult, questionsResult] = await Promise.all([
+        const [result, rolesResult, questionsResult, skillsResult] = await Promise.all([
           response.json() as Promise<{ character?: Character; error?: string }>,
           rolesResponse.json() as Promise<{ roles?: RoleOption[]; error?: string }>,
           questionsResponse.json() as Promise<{ questions?: LifePathQuestion[]; error?: string }>,
+          skillsResponse.json() as Promise<{
+            skills?: Skill[]
+            variants?: SkillVariantOptions
+            error?: string
+          }>,
         ])
         if (!response.ok || !result.character) {
           throw new Error(result.error || 'Could not load this character draft.')
@@ -107,6 +179,9 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
         }
         if (!questionsResponse.ok) {
           throw new Error(questionsResult.error || 'Could not load Lifepath questions.')
+        }
+        if (!skillsResponse.ok) {
+          throw new Error(skillsResult.error || 'Could not load skills.')
         }
         if ((result.character.buildStep ?? 1) === 1 && !rolesResult.roles?.length) {
           throw new Error('No roles are available in your role collection.')
@@ -118,6 +193,8 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
         if (active) {
           setCharacter(result.character)
           setRoles(rolesResult.roles ?? [])
+          setSkills(skillsResult.skills ?? [])
+          setSkillVariants(skillsResult.variants ?? EMPTY_SKILL_VARIANTS)
           setLifePathQuestions(questionsResult.questions ?? [])
           setBuildData(result.character.buildData ?? {})
           setStep(Math.min(Math.max(result.character.buildStep ?? 1, 1), 8))
@@ -165,6 +242,7 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
   }, [bodyStat, characterId, empathyStat, step, willStat])
 
   const selectedRole = roles.find((role) => role.name === buildData.role?.role) ?? null
+  const skillGroups = groupSkillsByType(skills)
   const currentStep = CHARACTER_BUILD_STEPS[step - 1]
   const lifePathAnswers = buildData.lifepath?.answers
 
@@ -172,6 +250,77 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
     setBuildData((current) => ({
       ...current,
       [field]: { ...(current[field] ?? {}), [key]: value },
+    }))
+  }
+
+  function updateSkillValue(skill: string, value: string) {
+    setBuildData((current) => {
+      const values = { ...getSkillValueRecord(current.skills?.values) }
+      values[skill] = value
+      return {
+        ...current,
+        skills: { ...(current.skills ?? {}), values },
+      }
+    })
+  }
+
+  function updateSubskillValue(
+    skill: MultiVersionCharacterSkillName,
+    subskillName: string,
+    value: string,
+  ) {
+    setBuildData((current) => {
+      const subskills = getSkillSubskillValues(current.skills?.values, skill)
+      const numericValue = Number(value)
+      const nextSubskills = subskills.map((subskill) =>
+        subskill.name === subskillName
+          ? { ...subskill, value: value === '' || !Number.isFinite(numericValue) ? 0 : numericValue }
+          : subskill,
+      )
+      return {
+        ...current,
+        skills: {
+          ...(current.skills ?? {}),
+          values: { ...getSkillValueRecord(current.skills?.values), [skill]: nextSubskills },
+        },
+      }
+    })
+  }
+
+  function addSubskill(skill: MultiVersionCharacterSkillName) {
+    const name = pendingSubskillNames[skill]?.trim()
+    if (!name) return
+
+    setBuildData((current) => {
+      const subskills = getSkillSubskillValues(current.skills?.values, skill)
+      if (subskills.some((subskill) => subskill.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+        return current
+      }
+      return {
+        ...current,
+        skills: {
+          ...(current.skills ?? {}),
+          values: {
+            ...getSkillValueRecord(current.skills?.values),
+            [skill]: [...subskills, { name, value: 0 }],
+          },
+        },
+      }
+    })
+    setPendingSubskillNames((current) => ({ ...current, [skill]: '' }))
+  }
+
+  function removeSubskill(skill: MultiVersionCharacterSkillName, subskillName: string) {
+    setBuildData((current) => ({
+      ...current,
+      skills: {
+        ...(current.skills ?? {}),
+        values: {
+          ...getSkillValueRecord(current.skills?.values),
+          [skill]: getSkillSubskillValues(current.skills?.values, skill)
+            .filter((subskill) => subskill.name !== subskillName),
+        },
+      },
     }))
   }
 
@@ -262,7 +411,20 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
     setSaving(true)
     setError('')
     try {
-      const stepData = buildData[currentStep.field] ?? {}
+      const existingStepData = buildData[currentStep.field] ?? {}
+      const stepData = step === 5
+        ? {
+            ...existingStepData,
+            values: Object.fromEntries(
+              CHARACTER_SKILL_NAMES.map((skill) => {
+                const value = isMultiVersionSkill(skill)
+                  ? getSkillSubskillValues(existingStepData.values, skill)
+                  : getNumericSkillValue(existingStepData.values, skill)
+                return [skill, value]
+              }),
+            ),
+          }
+        : existingStepData
       const response = await fetch(`/api/characters/${encodeURIComponent(character.id)}/builder`, {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
@@ -555,7 +717,107 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
                   )}
                 </section>
               )}
-              {step >= 5 && step <= 8 && (
+              {step === 5 && (
+                <section aria-label="Skills" className="character-skill-catalog">
+                  {skillGroups.length ? skillGroups.map(({ type, skills: groupedSkills }) => (
+                    <section className="character-skill-group" key={type}>
+                      <h2>{type}</h2>
+                      <div className="character-skill-group__list">
+                        {groupedSkills.map((skill) => {
+                          const multiVersionSkill = isMultiVersionSkill(skill.name) ? skill.name : null
+                          const variantListId = `skill-versions-${skill.name
+                            .toLowerCase()
+                            .replace(/[^a-z0-9]+/g, '-')}`
+
+                          return (
+                            <article className="character-skill-card" key={`${type}:${skill.name}`}>
+                              <div className="character-skill-card__heading">
+                                <h3>
+                                  {skill.name}
+                                  {skill.cost === 2 && <span className="character-skill-card__cost"> (x2)</span>}
+                                </h3>
+                                <span>{skill.stat}</span>
+                              </div>
+                              <p>{skill.description}</p>
+                              {multiVersionSkill ? (
+                                <div className="character-skill-card__subskills">
+                                  {getSkillSubskillValues(buildData.skills?.values, multiVersionSkill)
+                                    .map((subskill) => (
+                                      <div className="character-skill-subskill" key={subskill.name}>
+                                        <span>{subskill.name}</span>
+                                        <label>
+                                          <span>VALUE</span>
+                                          <input
+                                            aria-label={`${skill.name} ${subskill.name} value`}
+                                            onChange={(event) => updateSubskillValue(
+                                              multiVersionSkill,
+                                              subskill.name,
+                                              event.target.value,
+                                            )}
+                                            type="number"
+                                            value={subskill.value}
+                                          />
+                                        </label>
+                                        <button
+                                          aria-label={`Remove ${subskill.name} from ${skill.name}`}
+                                          onClick={() => removeSubskill(multiVersionSkill, subskill.name)}
+                                          type="button"
+                                        >
+                                          REMOVE
+                                        </button>
+                                      </div>
+                                    ))}
+                                  <div className="character-skill-subskill__add">
+                                    <label htmlFor={`${variantListId}-name`}>ADD A VERSION</label>
+                                    <input
+                                      autoComplete="off"
+                                      id={`${variantListId}-name`}
+                                      list={variantListId}
+                                      onChange={(event) => setPendingSubskillNames((current) => ({
+                                        ...current,
+                                        [multiVersionSkill]: event.target.value,
+                                      }))}
+                                      value={pendingSubskillNames[multiVersionSkill] ?? ''}
+                                    />
+                                    <datalist id={variantListId}>
+                                      {skillVariants[multiVersionSkill].map((name) => (
+                                        <option key={name} value={name} />
+                                      ))}
+                                    </datalist>
+                                    <button
+                                      disabled={!pendingSubskillNames[multiVersionSkill]?.trim()}
+                                      onClick={() => addSubskill(multiVersionSkill)}
+                                      type="button"
+                                    >
+                                      ADD
+                                    </button>
+                                    <small>Choose a listed name or enter your own.</small>
+                                  </div>
+                                </div>
+                              ) : (
+                                <label className="character-skill-card__value">
+                                  <span>VALUE</span>
+                                  <input
+                                    aria-label={`${skill.name} value`}
+                                    onChange={(event) => updateSkillValue(skill.name, event.target.value)}
+                                    type="number"
+                                    value={getNumericSkillValue(buildData.skills?.values, skill.name)}
+                                  />
+                                </label>
+                              )}
+                            </article>
+                          )
+                        })}
+                      </div>
+                    </section>
+                  )) : (
+                    <p className="character-step-hint">
+                      No skills are configured yet. Add skill records to the `skills` collection.
+                    </p>
+                  )}
+                </section>
+              )}
+              {step >= 6 && step <= 8 && (
                 <label className="character-step-field">
                   {currentStep.title}
                   <textarea

@@ -3,8 +3,11 @@ import assert from 'node:assert/strict'
 import { groupLifePathQuestionOptions } from './models/life-path-question.js'
 import {
   CHARACTER_SKILL_NAMES,
+  MULTI_VERSION_CHARACTER_SKILL_NAMES,
   createDefaultCharacterSkillValues,
+  parseCharacterSkillValues,
 } from './models/character-skills.js'
+import { getSkillVariantNames, SKILL_VARIANT_COLLECTIONS } from './models/skill.js'
 import { createDefaultCharacterStatValues } from './models/character-stats.js'
 import {
   areCharacterStatValuesEqual,
@@ -28,7 +31,46 @@ const baseUrl = `http://127.0.0.1:${address.port}`
 test('character skill defaults cover every listed skill at zero', () => {
   const values = createDefaultCharacterSkillValues()
   assert.deepEqual(Object.keys(values), [...CHARACTER_SKILL_NAMES])
-  assert.ok(CHARACTER_SKILL_NAMES.every((skill) => values[skill] === 0))
+  for (const skill of CHARACTER_SKILL_NAMES) {
+    if (MULTI_VERSION_CHARACTER_SKILL_NAMES.some((multiVersionSkill) => multiVersionSkill === skill)) {
+      assert.deepEqual(values[skill], [])
+    } else {
+      assert.equal(values[skill], 0)
+    }
+  }
+})
+
+test('character skill values require and parse every listed skill', () => {
+  const rawValues = Object.fromEntries(CHARACTER_SKILL_NAMES.map((skill) => [
+    skill,
+    MULTI_VERSION_CHARACTER_SKILL_NAMES.some((multiVersionSkill) => multiVersionSkill === skill)
+      ? [{ name: `${skill} custom`, value: '3' }]
+      : '3',
+  ]))
+  const values = parseCharacterSkillValues(rawValues)
+  assert.ok(values)
+  assert.equal(values['Concentration'], 3)
+  assert.equal(values['Weaponstech'], 3)
+  assert.deepEqual(values.Language, [{ name: 'Language custom', value: 3 }])
+  assert.equal(parseCharacterSkillValues({
+    ...rawValues,
+    Language: [{ name: 'English', value: 'invalid' }],
+  }), null)
+  assert.equal(parseCharacterSkillValues({
+    ...rawValues,
+    Science: [{ name: 'Physics', value: 2 }, { name: 'physics', value: 3 }],
+  }), null)
+  assert.equal(parseCharacterSkillValues({ ...rawValues, Handgun: 'invalid' }), null)
+  assert.equal(parseCharacterSkillValues({ ...rawValues, Handgun: undefined }), null)
+})
+
+test('skill variant names are read from named records and named arrays', () => {
+  assert.deepEqual(getSkillVariantNames([
+    { name: 'French' },
+    { language: [{ name: 'Street Slang', value: 2 }, { name: 'English', value: 1 }] },
+    { martialArts: [{ name: 'Boxing' }] },
+  ]), ['Boxing', 'English', 'French', 'Street Slang'])
+  assert.equal(SKILL_VARIANT_COLLECTIONS['Martial Arts'], 'martialArts')
 })
 
 test('character stat defaults cover all stats at zero', () => {
@@ -60,6 +102,10 @@ test('character routes require an authenticated session', async () => {
   const rolesResponse = await fetch(`${baseUrl}/api/roles`)
   assert.equal(rolesResponse.status, 401)
   assert.deepEqual(await rolesResponse.json(), { error: 'Sign in required.' })
+
+  const skillsResponse = await fetch(`${baseUrl}/api/skills`)
+  assert.equal(skillsResponse.status, 401)
+  assert.deepEqual(await skillsResponse.json(), { error: 'Sign in required.' })
 
   const lifePathQuestionsResponse = await fetch(`${baseUrl}/api/lifepath-questions`)
   assert.equal(lifePathQuestionsResponse.status, 401)
