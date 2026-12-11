@@ -1,11 +1,22 @@
 import 'dotenv/config'
 import { MongoClient } from 'mongodb'
+import type { ObjectId } from 'mongodb'
 import type { CharacterDocument } from './models/character.js'
 import type { CharacterLifePathDocument } from './models/character-lifepath.js'
 import type { CharacterLifePathNpcDocument } from './models/character-lifepath-npc.js'
+import type { CharacterRoleDocument } from './models/character-role.js'
+import type { CharacterSkillsDocument } from './models/character-skills.js'
+import { createDefaultCharacterSkillValues } from './models/character-skills.js'
+import type { CharacterStatsDocument } from './models/character-stats.js'
+import { createDefaultCharacterStatValues } from './models/character-stats.js'
+import type { CharacterStatusDocument } from './models/character-status.js'
 import type { LifePathQuestionDocument } from './models/life-path-question.js'
 import type { RoleDocument } from './models/role.js'
-import type { StatTemplateDocument } from './models/stat-template.js'
+import {
+  getCompleteStatValues,
+  type CharacterStatValues,
+  type StatTemplateDocument,
+} from './models/stat-template.js'
 import type { UserDocument } from './models/user.js'
 
 const mongoUri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017'
@@ -36,6 +47,63 @@ export function getCharacterLifePathNpcsCollection() {
   return mongoClient.db(databaseName).collection<CharacterLifePathNpcDocument>('charLifePathNPCS')
 }
 
+export function getCharacterRolesCollection() {
+  return mongoClient.db(databaseName).collection<CharacterRoleDocument>('charRole')
+}
+
+export function getCharacterSkillsCollection() {
+  return mongoClient.db(databaseName).collection<CharacterSkillsDocument>('charSkills')
+}
+
+export async function ensureCharacterSkillRecords(characterId: ObjectId) {
+  const skills = getCharacterSkillsCollection()
+  const values = createDefaultCharacterSkillValues()
+  await Promise.all(
+    [true, false].map((starting) =>
+      skills.updateOne(
+        { characterId, starting },
+        { $setOnInsert: { characterId, starting, ...values } },
+        { upsert: true },
+      ),
+    ),
+  )
+}
+
+export function getCharacterStatsCollection() {
+  return mongoClient.db(databaseName).collection<CharacterStatsDocument>('charStats')
+}
+
+export async function ensureCharacterStatRecords(characterId: ObjectId) {
+  const stats = getCharacterStatsCollection()
+  const values = createDefaultCharacterStatValues()
+  await Promise.all(
+    [true, false].map((starting) =>
+      stats.updateOne(
+        { characterId, starting },
+        { $setOnInsert: { characterId, starting, ...values } },
+        { upsert: true },
+      ),
+    ),
+  )
+}
+
+export async function saveCharacterStatValues(
+  characterId: ObjectId,
+  values: CharacterStatValues,
+) {
+  await ensureCharacterStatRecords(characterId)
+  const stats = getCharacterStatsCollection()
+  await Promise.all(
+    [true, false].map((starting) =>
+      stats.updateOne({ characterId, starting }, { $set: values }),
+    ),
+  )
+}
+
+export function getCharacterStatusesCollection() {
+  return mongoClient.db(databaseName).collection<CharacterStatusDocument>('charStatus')
+}
+
 export function getLifePathQuestionsCollection() {
   return mongoClient.db(databaseName).collection<LifePathQuestionDocument>('lifePathQuestions')
 }
@@ -52,6 +120,28 @@ export async function connectToMongo() {
   await getCharactersCollection().createIndex({ ownerId: 1, createdAt: -1 })
   await getCharacterLifePathCollection().createIndex({ characterId: 1 })
   await getCharacterLifePathNpcsCollection().createIndex({ characterId: 1 })
+  await getCharacterRolesCollection().createIndex({ characterId: 1 })
+  const characterSkills = getCharacterSkillsCollection()
+  await characterSkills.createIndex(
+    { characterId: 1, starting: 1 },
+    { unique: true },
+  )
+  const characterStats = getCharacterStatsCollection()
+  await characterStats.createIndex(
+    { characterId: 1, starting: 1 },
+    { unique: true },
+  )
+  await getCharacterStatusesCollection().createIndex({ characterId: 1 })
   await getLifePathQuestionsCollection().createIndex({ question: 1, answer: 1 })
   await getStatTemplatesCollection().createIndex({ role: 1 })
+
+  for await (const character of getCharactersCollection().find(
+    {},
+    { projection: { _id: 1, 'buildData.statistics': 1 } },
+  )) {
+    await ensureCharacterSkillRecords(character._id)
+    await ensureCharacterStatRecords(character._id)
+    const statValues = getCompleteStatValues(character.buildData?.statistics)
+    if (statValues) await saveCharacterStatValues(character._id, statValues)
+  }
 }

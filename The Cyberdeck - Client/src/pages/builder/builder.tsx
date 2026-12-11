@@ -29,6 +29,41 @@ const LIFE_PATH_QUESTION_LABELS: Record<string, string> = {
   crisis: 'Family Crisis',
 }
 
+type DerivedStatValues = {
+  hitPoints: number
+  humanity: number
+  seriouslyWounded: number
+  deathSave: number
+}
+
+function getNumericStatValue(values: unknown, stat: string): number | undefined {
+  if (typeof values !== 'object' || values === null || Array.isArray(values)) return undefined
+  const rawValue = (values as Record<string, unknown>)[stat]
+  if (
+    (typeof rawValue !== 'number' && typeof rawValue !== 'string') ||
+    (typeof rawValue === 'string' && !rawValue.trim())
+  ) {
+    return undefined
+  }
+  const value = Number(rawValue)
+  return Number.isFinite(value) ? value : undefined
+}
+
+function calculateDerivedStats(
+  body: number | undefined,
+  will: number | undefined,
+  empathy: number | undefined,
+): DerivedStatValues | null {
+  if (body === undefined || will === undefined || empathy === undefined) return null
+  const hitPoints = Math.ceil(10 + 5 * ((body + will) / 2))
+  return {
+    hitPoints,
+    humanity: 10 * empathy,
+    seriouslyWounded: Math.ceil(hitPoints / 2),
+    deathSave: body / 2,
+  }
+}
+
 function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characterId: string }) {
   const [character, setCharacter] = useState<Character | null>(null)
   const [roles, setRoles] = useState<RoleOption[]>([])
@@ -38,6 +73,11 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const bodyStat = getNumericStatValue(buildData.statistics?.values, 'BODY')
+  const willStat = getNumericStatValue(buildData.statistics?.values, 'WILL')
+  const empathyStat = getNumericStatValue(buildData.statistics?.values, 'EMP')
+  const derivedStats = calculateDerivedStats(bodyStat, willStat, empathyStat)
+  const [derivedStatsProcessed, setDerivedStatsProcessed] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -96,6 +136,33 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
       active = false
     }
   }, [characterId])
+
+  useEffect(() => {
+    if (step !== 4) {
+      setDerivedStatsProcessed(false)
+      return
+    }
+
+    setDerivedStatsProcessed(false)
+    const timeout = window.setTimeout(() => {
+      const stats = calculateDerivedStats(bodyStat, willStat, empathyStat)
+      if (stats) {
+        const notes = [
+          `Hitpoints: ${stats.hitPoints}`,
+          `Humanity: ${stats.humanity}`,
+          `Seriously Wounded: ${stats.seriouslyWounded}`,
+          `Death Save: ${stats.deathSave}`,
+        ].join(' · ')
+        setBuildData((current) => ({
+          ...current,
+          derivedStatistics: { ...(current.derivedStatistics ?? {}), values: stats, notes },
+        }))
+      }
+      setDerivedStatsProcessed(true)
+    }, 1250)
+
+    return () => window.clearTimeout(timeout)
+  }, [bodyStat, characterId, empathyStat, step, willStat])
 
   const selectedRole = roles.find((role) => role.name === buildData.role?.role) ?? null
   const currentStep = CHARACTER_BUILD_STEPS[step - 1]
@@ -175,6 +242,10 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
 
   async function saveStep(continueAfterSave: boolean) {
     if (!character || !currentStep) return
+    if (step === 4 && !derivedStats) {
+      setError('Enter valid BODY, WILL, and EMP values before calculating derived stats.')
+      return
+    }
     if (step === 3 && isCompletePackage && continueAfterSave && !completePackageStatsValid) {
       setError('Allocate exactly 62 points, with each stat between 2 and 8, before continuing.')
       return
@@ -456,11 +527,33 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
                 </fieldset>
               )}
               {step === 4 && (
-                <div className="character-derived-placeholder" role="status">
-                  <span>CALCULATION PREVIEW / PLACEHOLDER</span>
-                  <strong>Derived statistics will appear here</strong>
-                  <p>Calculation formulas are not configured yet. Your values from the previous step are saved.</p>
-                </div>
+                <section aria-label="Derived statistics" className="character-derived-section">
+                  {!derivedStatsProcessed ? (
+                    <div aria-live="polite" className="character-derived-processing" role="status">
+                      <span aria-hidden="true" className="character-derived-processing__spinner" />
+                      <span>ANALYZING STAT BLOCK</span>
+                      <strong>Calculating derived statistics…</strong>
+                    </div>
+                  ) : derivedStats ? (
+                    <div aria-live="polite" className="character-derived-stats" role="status">
+                      {([
+                        ['Hitpoints', derivedStats.hitPoints],
+                        ['Humanity', derivedStats.humanity],
+                        ['Seriously Wounded', derivedStats.seriouslyWounded],
+                        ['Death Save', derivedStats.deathSave],
+                      ] as const).map(([label, value]) => (
+                        <div className="character-derived-stat" key={label}>
+                          <span>{label}</span>
+                          <strong>{value}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="character-message" role="alert">
+                      Enter valid BODY, WILL, and EMP values in the Statistics step to calculate derived stats.
+                    </p>
+                  )}
+                </section>
               )}
               {step >= 5 && step <= 8 && (
                 <label className="character-step-field">
@@ -484,7 +577,11 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
                 )}
                 <button
                   className="character-create-submit"
-                  disabled={saving || (step === 3 && isCompletePackage && !completePackageStatsValid)}
+                  disabled={
+                    saving ||
+                    (step === 3 && isCompletePackage && !completePackageStatsValid) ||
+                    (step === 4 && (!derivedStatsProcessed || !derivedStats))
+                  }
                   type="submit"
                 >
                   {saving ? 'SAVING…' : step === 8 ? 'FINISH & VIEW CHARACTER SHEET' : 'SAVE & CONTINUE'}

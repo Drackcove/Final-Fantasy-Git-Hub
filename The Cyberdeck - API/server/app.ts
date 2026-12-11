@@ -3,10 +3,13 @@ import { MongoServerError, ObjectId } from 'mongodb'
 import { ExpressAuth, getSession } from '@auth/express'
 import { authConfig } from './auth.js'
 import {
+  ensureCharacterStatRecords,
   getCharacterLifePathCollection,
+  ensureCharacterSkillRecords,
   getCharactersCollection,
   getLifePathQuestionsCollection,
   getRolesCollection,
+  saveCharacterStatValues,
   getStatTemplatesCollection,
   getUsersCollection,
 } from './db.js'
@@ -20,8 +23,10 @@ import {
   assignCharacterStats,
   getCompleteStatValues,
   hasCompleteStatValues,
+  parseCharacterStatValues,
   parseCompletePackageStatValues,
   StatTemplateSelectionError,
+  type CharacterStatValues,
 } from './models/stat-template.js'
 import { hashPassword } from './password.js'
 
@@ -292,6 +297,9 @@ export function createApp() {
         createdAt: now,
         updatedAt: now,
       })
+      await ensureCharacterSkillRecords(result.insertedId)
+      await ensureCharacterStatRecords(result.insertedId)
+
       res.status(201).json({
         character: {
           id: result.insertedId.toHexString(),
@@ -415,7 +423,7 @@ export function createApp() {
         stepData.role = roleName
       }
 
-      let assignedStats: Record<string, number> | undefined
+      let assignedStats: CharacterStatValues | undefined
       if (
         step === 1 &&
         selectedRoleName &&
@@ -501,6 +509,13 @@ export function createApp() {
         return
       }
 
+      const selectedStats = step === 3 ? parseCharacterStatValues(stepData.values) : null
+      if (assignedStats) {
+        await saveCharacterStatValues(id, assignedStats)
+      } else if (selectedStats) {
+        await saveCharacterStatValues(id, selectedStats)
+      }
+
       if (step === 2) {
         const selectedAnswers = stepData.answers as Record<string, string>
         const fields = Object.keys(selectedAnswers)
@@ -563,7 +578,7 @@ export function createApp() {
       }
 
       const templates = await getStatTemplatesCollection().find({ role: character.role }).toArray()
-      let statistics: Record<string, number>
+      let statistics: CharacterStatValues
       try {
         statistics = assignCharacterStats(templates, character.creationMethod)
       } catch (error) {
@@ -583,6 +598,7 @@ export function createApp() {
         return
       }
 
+      await saveCharacterStatValues(id, statistics)
       res.json({ statistics })
     }),
   )
@@ -623,6 +639,11 @@ export function createApp() {
       createdAt: now,
       updatedAt: now,
     })
+    await ensureCharacterSkillRecords(result.insertedId)
+    await ensureCharacterStatRecords(result.insertedId)
+    const copiedStats = getCompleteStatValues(source.buildData?.statistics)
+    if (copiedStats) await saveCharacterStatValues(result.insertedId, copiedStats)
+
     res.status(201).json({
       character: {
         id: result.insertedId.toHexString(),

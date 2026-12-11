@@ -2,6 +2,11 @@ import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { groupLifePathQuestionOptions } from './models/life-path-question.js'
 import {
+  CHARACTER_SKILL_NAMES,
+  createDefaultCharacterSkillValues,
+} from './models/character-skills.js'
+import { createDefaultCharacterStatValues } from './models/character-stats.js'
+import {
   areCharacterStatValuesEqual,
   assignCharacterStats,
   CHARACTER_STAT_NAMES,
@@ -19,6 +24,18 @@ await new Promise<void>((resolve) => server.once('listening', resolve))
 const address = server.address()
 if (!address || typeof address === 'string') throw new Error('Test server did not start.')
 const baseUrl = `http://127.0.0.1:${address.port}`
+
+test('character skill defaults cover every listed skill at zero', () => {
+  const values = createDefaultCharacterSkillValues()
+  assert.deepEqual(Object.keys(values), [...CHARACTER_SKILL_NAMES])
+  assert.ok(CHARACTER_SKILL_NAMES.every((skill) => values[skill] === 0))
+})
+
+test('character stat defaults cover all stats at zero', () => {
+  const values = createDefaultCharacterStatValues()
+  assert.deepEqual(Object.keys(values), [...CHARACTER_STAT_NAMES])
+  assert.ok(CHARACTER_STAT_NAMES.every((stat) => values[stat] === 0))
+})
 
 after(async () => {
   await new Promise<void>((resolve, reject) => {
