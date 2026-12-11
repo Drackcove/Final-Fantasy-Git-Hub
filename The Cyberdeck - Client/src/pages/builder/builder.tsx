@@ -9,8 +9,13 @@ import {
   type CharacterSkillSubskillValue,
   type MultiVersionCharacterSkillName,
 } from '../../models/character/character_skills'
-import { groupSkillsByType } from '../../models/skill/skill'
-import type { Skill, SkillVariantOptions } from '../../models/skill/skill'
+import {
+  COMPLETE_PACKAGE_REQUIRED_SKILLS,
+  getSkillTemplateNames,
+  groupSkillsByType,
+  SKILL_POINT_BUDGET,
+} from '../../models/skill/skill'
+import type { Skill, SkillTemplate, SkillVariantOptions } from '../../models/skill/skill'
 import { AuthState } from '../../auth/auth'
 import CharacterHeader from '../../components/character_header.tsx'
 import CharacterRolePreview from '../../components/character_role_preview.tsx'
@@ -99,12 +104,43 @@ function getSkillSubskillValues(
   }).sort((first, second) => first.name.localeCompare(second.name))
 }
 
+function getSkillRanks(values: unknown, skill: string): number[] {
+  if (isMultiVersionSkill(skill)) {
+    return getSkillSubskillValues(values, skill).map(({ value }) => value)
+  }
+  return [getNumericSkillValue(values, skill)]
+}
+
 const EMPTY_SKILL_VARIANTS: SkillVariantOptions = {
   Language: [],
   'Local Expert': [],
   Science: [],
   'Play Instrument': [],
   'Martial Arts': [],
+}
+
+function createTemplateSkillValues(
+  template: SkillTemplate,
+  useTemplateValues: boolean,
+): Record<string, unknown> {
+  return Object.fromEntries(CHARACTER_SKILL_NAMES.map((skill) => {
+    const rawValue = (template as Record<string, unknown>)[skill]
+    if (isMultiVersionSkill(skill)) {
+      const entries = Array.isArray(rawValue) ? rawValue : []
+      return [skill, entries.flatMap((entry) => {
+        if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return []
+        const subskill = entry as Record<string, unknown>
+        if (typeof subskill.name !== 'string') return []
+        const value = Number(subskill.value)
+        return [{
+          name: subskill.name,
+          value: useTemplateValues && Number.isFinite(value) ? value : 0,
+        }]
+      })]
+    }
+
+    return [skill, useTemplateValues && typeof rawValue === 'number' ? rawValue : 0]
+  }))
 }
 
 function calculateDerivedStats(
@@ -127,6 +163,9 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
   const [roles, setRoles] = useState<RoleOption[]>([])
   const [skills, setSkills] = useState<Skill[]>([])
   const [skillVariants, setSkillVariants] = useState<SkillVariantOptions>(EMPTY_SKILL_VARIANTS)
+  const [skillTemplate, setSkillTemplate] = useState<SkillTemplate | null>(null)
+  const [skillTemplateLoading, setSkillTemplateLoading] = useState(false)
+  const [skillTemplateError, setSkillTemplateError] = useState('')
   const [pendingSubskillNames, setPendingSubskillNames] = useState<Record<string, string>>({})
   const [lifePathQuestions, setLifePathQuestions] = useState<LifePathQuestion[]>([])
   const [buildData, setBuildData] = useState<NonNullable<Character['buildData']>>({})
@@ -139,6 +178,9 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
   const empathyStat = getNumericStatValue(buildData.statistics?.values, 'EMP')
   const derivedStats = calculateDerivedStats(bodyStat, willStat, empathyStat)
   const [derivedStatsProcessed, setDerivedStatsProcessed] = useState(false)
+  const templateRole = typeof buildData.role?.role === 'string'
+    ? buildData.role.role
+    : character?.role
 
   useEffect(() => {
     let active = true
@@ -215,6 +257,75 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
   }, [characterId])
 
   useEffect(() => {
+    const method = character?.creationMethod
+    if (method !== 'streetrat' && method !== 'edgerunner') {
+      setSkillTemplate(null)
+      setSkillTemplateLoading(false)
+      setSkillTemplateError('')
+      return
+    }
+    if (!templateRole) {
+      setSkillTemplate(null)
+      setSkillTemplateLoading(false)
+      setSkillTemplateError('')
+      return
+    }
+
+    const role = templateRole
+    let active = true
+    setSkillTemplate(null)
+    setSkillTemplateLoading(true)
+    setSkillTemplateError('')
+
+    async function loadSkillTemplate() {
+      try {
+        const response = await fetch(`/api/skill-templates/${encodeURIComponent(role)}`)
+        if (response.status === 401) {
+          window.location.replace('/login')
+          return
+        }
+        const result = await response.json() as {
+          template?: SkillTemplate
+          error?: string
+        }
+        if (!response.ok || !result.template) {
+          throw new Error(result.error || 'Could not load the skill template for this role.')
+        }
+        const template = result.template
+
+        if (active) {
+          setSkillTemplate(template)
+          setBuildData((current) => {
+            if (method === 'edgerunner' && current.skills?.values !== undefined) return current
+            return {
+              ...current,
+              skills: {
+                ...(current.skills ?? {}),
+                values: createTemplateSkillValues(template, method === 'streetrat'),
+              },
+            }
+          })
+        }
+      } catch (loadError) {
+        if (active) {
+          setSkillTemplateError(
+            loadError instanceof Error
+              ? loadError.message
+              : 'Could not load the skill template for this role.',
+          )
+        }
+      } finally {
+        if (active) setSkillTemplateLoading(false)
+      }
+    }
+
+    void loadSkillTemplate()
+    return () => {
+      active = false
+    }
+  }, [character?.creationMethod, templateRole])
+
+  useEffect(() => {
     if (step !== 4) {
       setDerivedStatsProcessed(false)
       return
@@ -242,15 +353,30 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
   }, [bodyStat, characterId, empathyStat, step, willStat])
 
   const selectedRole = roles.find((role) => role.name === buildData.role?.role) ?? null
-  const skillGroups = groupSkillsByType(skills)
+  const isStreetrat = character?.creationMethod === 'streetrat'
+  const isEdgerunner = character?.creationMethod === 'edgerunner'
+  const isCompletePackage = character?.creationMethod === 'complete-package'
+  const requiresSkillTemplate = isStreetrat || isEdgerunner
+  const templateSkillNames = skillTemplate ? getSkillTemplateNames(skillTemplate) : []
+  const displayedSkills = requiresSkillTemplate
+    ? skills.filter((skill) => templateSkillNames.some((name) => name === skill.name))
+    : skills
+  const skillGroups = groupSkillsByType(displayedSkills)
   const currentStep = CHARACTER_BUILD_STEPS[step - 1]
   const lifePathAnswers = buildData.lifepath?.answers
 
   function updateField(field: CharacterBuildField, key: string, value: string) {
-    setBuildData((current) => ({
-      ...current,
-      [field]: { ...(current[field] ?? {}), [key]: value },
-    }))
+    setBuildData((current) => {
+      const roleChanged = field === 'role' &&
+        key === 'role' &&
+        current.role?.role !== value &&
+        (character?.creationMethod === 'streetrat' || character?.creationMethod === 'edgerunner')
+      return {
+        ...current,
+        [field]: { ...(current[field] ?? {}), [key]: value },
+        ...(roleChanged ? { skills: undefined } : {}),
+      }
+    })
   }
 
   function updateSkillValue(skill: string, value: string) {
@@ -391,6 +517,15 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
 
   async function saveStep(continueAfterSave: boolean) {
     if (!character || !currentStep) return
+    if (step === 5 && requiresSkillTemplate && (skillTemplateLoading || !skillTemplate)) {
+      setError(skillTemplateError || 'Wait for the role skill template to load before saving.')
+      return
+    }
+    if (step === 5 && continueAfterSave &&
+      (isEdgerunner || isCompletePackage) && !skillAllocationValid) {
+      setError('Spend exactly 86 skill points and meet the required skill minimums before continuing.')
+      return
+    }
     if (step === 4 && !derivedStats) {
       setError('Enter valid BODY, WILL, and EMP values before calculating derived stats.')
       return
@@ -481,7 +616,6 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
   }
 
   const savedStep = character?.buildStep ?? 1
-  const isCompletePackage = character?.creationMethod === 'complete-package'
   const isRandomizedStatMethod =
     character?.creationMethod === 'streetrat' || character?.creationMethod === 'edgerunner'
   const statisticsValues = buildData.statistics?.values
@@ -511,6 +645,46 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
     value >= COMPLETE_PACKAGE_STAT_MIN &&
     value <= COMPLETE_PACKAGE_STAT_MAX,
   ) && allocatedStatPoints === COMPLETE_PACKAGE_STAT_POINTS
+
+  const budgetedSkills = isEdgerunner ? displayedSkills : skills
+  const budgetedSkillNames = budgetedSkills.map(({ name }) => name)
+  const skillCostsConfigured = budgetedSkills.every((skill) =>
+    Number.isInteger(skill.cost) && skill.cost > 0,
+  ) && (isCompletePackage
+    ? budgetedSkillNames.length === CHARACTER_SKILL_NAMES.length &&
+      CHARACTER_SKILL_NAMES.every((name) => budgetedSkillNames.includes(name))
+    : isEdgerunner
+      ? budgetedSkillNames.length === templateSkillNames.length &&
+        templateSkillNames.every((name) => budgetedSkillNames.includes(name))
+      : true)
+  const skillRanks = budgetedSkills.flatMap(({ name }) =>
+    getSkillRanks(buildData.skills?.values, name),
+  )
+  const skillRanksValid = skillRanks.every((value) => Number.isInteger(value) && value >= 0)
+  const allocatedSkillPoints = skillCostsConfigured
+    ? budgetedSkills.reduce((total, skill) =>
+      total + getSkillRanks(buildData.skills?.values, skill.name)
+        .reduce((skillTotal, rank) => skillTotal + rank * skill.cost, 0),
+    0)
+    : null
+  const skillMinimumsMet = isEdgerunner
+    ? displayedSkills.every((skill) => {
+      const ranks = getSkillRanks(buildData.skills?.values, skill.name)
+      return ranks.length > 0 && ranks.every((rank) => rank >= 2)
+    })
+    : isCompletePackage
+      ? COMPLETE_PACKAGE_REQUIRED_SKILLS.every((skill) =>
+        getNumericSkillValue(buildData.skills?.values, skill) >= 2,
+      ) &&
+        getSkillSubskillValues(buildData.skills?.values, 'Language')
+          .some(({ name, value }) => name.toLocaleLowerCase() === 'streetslang' && value >= 2) &&
+        getSkillSubskillValues(buildData.skills?.values, 'Local Expert')
+          .some(({ name, value }) => name.toLocaleLowerCase() === 'your home' && value >= 2)
+      : true
+  const skillAllocationValid = skillCostsConfigured &&
+    skillRanksValid &&
+    allocatedSkillPoints === SKILL_POINT_BUDGET &&
+    skillMinimumsMet
 
   const textValue = (field: CharacterBuildField) => {
     const value = buildData[field]?.notes
@@ -719,7 +893,45 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
               )}
               {step === 5 && (
                 <section aria-label="Skills" className="character-skill-catalog">
-                  {skillGroups.length ? skillGroups.map(({ type, skills: groupedSkills }) => (
+                  {requiresSkillTemplate && skillTemplateLoading && (
+                    <p className="character-step-hint">Loading the role skill template…</p>
+                  )}
+                  {skillTemplateError && (
+                    <p className="character-message" role="alert">{skillTemplateError}</p>
+                  )}
+                  {(isEdgerunner || isCompletePackage) && (
+                    <aside className="character-skill-points" aria-live="polite">
+                      <strong>SKILL POINTS {allocatedSkillPoints ?? '—'} / {SKILL_POINT_BUDGET}</strong>
+                      <span>
+                        {allocatedSkillPoints === null
+                          ? 'Cannot calculate until skill costs are configured'
+                          : allocatedSkillPoints <= SKILL_POINT_BUDGET
+                            ? `${SKILL_POINT_BUDGET - allocatedSkillPoints} remaining`
+                            : `${allocatedSkillPoints - SKILL_POINT_BUDGET} over budget`}
+                      </span>
+                      <small>
+                        Skill values are ranks; each rank spends the skill's listed cost.
+                        {isEdgerunner
+                          ? ' Every skill in the role template needs a value of at least 2.'
+                          : ` Minimum value 2 for ${COMPLETE_PACKAGE_REQUIRED_SKILLS.join(', ')}, Language (Streetslang), and Local Expert (Your Home).`}
+                      </small>
+                      {!skillCostsConfigured && (
+                        <small role="alert">Skill costs are missing or invalid in the skill catalog.</small>
+                      )}
+                      {!skillRanksValid && (
+                        <small role="alert">Skill values must be non-negative whole numbers.</small>
+                      )}
+                      {allocatedSkillPoints !== null &&
+                        allocatedSkillPoints !== SKILL_POINT_BUDGET && (
+                          <small>Allocate exactly {SKILL_POINT_BUDGET} points to continue.</small>
+                        )}
+                      {!skillMinimumsMet && (
+                        <small role="alert">One or more required skills are below their minimum value.</small>
+                      )}
+                    </aside>
+                  )}
+                  {skillGroups.length && (!requiresSkillTemplate || skillTemplate)
+                    ? skillGroups.map(({ type, skills: groupedSkills }) => (
                     <section className="character-skill-group" key={type}>
                       <h2>{type}</h2>
                       <div className="character-skill-group__list">
@@ -755,13 +967,17 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
                                               event.target.value,
                                             )}
                                             type="number"
+                                            min={0}
+                                            step={1}
                                             value={subskill.value}
+                                            disabled={isStreetrat}
                                           />
                                         </label>
                                         <button
                                           aria-label={`Remove ${subskill.name} from ${skill.name}`}
                                           onClick={() => removeSubskill(multiVersionSkill, subskill.name)}
                                           type="button"
+                                          disabled={isStreetrat}
                                         >
                                           REMOVE
                                         </button>
@@ -771,6 +987,7 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
                                     <label htmlFor={`${variantListId}-name`}>ADD A VERSION</label>
                                     <input
                                       autoComplete="off"
+                                      disabled={isStreetrat}
                                       id={`${variantListId}-name`}
                                       list={variantListId}
                                       onChange={(event) => setPendingSubskillNames((current) => ({
@@ -785,7 +1002,9 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
                                       ))}
                                     </datalist>
                                     <button
-                                      disabled={!pendingSubskillNames[multiVersionSkill]?.trim()}
+                                      disabled={
+                                        isStreetrat || !pendingSubskillNames[multiVersionSkill]?.trim()
+                                      }
                                       onClick={() => addSubskill(multiVersionSkill)}
                                       type="button"
                                     >
@@ -801,7 +1020,10 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
                                     aria-label={`${skill.name} value`}
                                     onChange={(event) => updateSkillValue(skill.name, event.target.value)}
                                     type="number"
+                                    min={0}
+                                    step={1}
                                     value={getNumericSkillValue(buildData.skills?.values, skill.name)}
+                                    disabled={isStreetrat}
                                   />
                                 </label>
                               )}
@@ -810,9 +1032,11 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
                         })}
                       </div>
                     </section>
-                  )) : (
+                  )) : requiresSkillTemplate && (skillTemplateLoading || skillTemplateError) ? null : (
                     <p className="character-step-hint">
-                      No skills are configured yet. Add skill records to the `skills` collection.
+                      {requiresSkillTemplate && !skillTemplate
+                        ? 'No skills are available for this role template.'
+                        : 'No skills are configured yet. Add skill records to the `skills` collection.'}
                     </p>
                   )}
                 </section>
@@ -842,7 +1066,9 @@ function CharacterBuilderPage({ auth, characterId }: { auth: AuthState; characte
                   disabled={
                     saving ||
                     (step === 3 && isCompletePackage && !completePackageStatsValid) ||
-                    (step === 4 && (!derivedStatsProcessed || !derivedStats))
+                    (step === 4 && (!derivedStatsProcessed || !derivedStats)) ||
+                    (step === 5 && requiresSkillTemplate && (skillTemplateLoading || !skillTemplate)) ||
+                    (step === 5 && (isEdgerunner || isCompletePackage) && !skillAllocationValid)
                   }
                   type="submit"
                 >

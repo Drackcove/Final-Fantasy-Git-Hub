@@ -16,6 +16,13 @@ import {
   parseCompletePackageStatValues,
   type StatTemplateDocument,
 } from './models/stat-template.js'
+import {
+  createTemplateSkillValues,
+  getSkillTemplateNames,
+  parseSkillTemplate,
+  SKILL_POINT_BUDGET,
+  validateSkillAllocation,
+} from './models/skill-template.js'
 
 process.env.AUTH_SECRET = 'test-secret-with-more-than-thirty-two-characters'
 process.env.AUTH_TRUST_HOST = 'true'
@@ -64,6 +71,110 @@ test('character skill values require and parse every listed skill', () => {
   assert.equal(parseCharacterSkillValues({ ...rawValues, Handgun: undefined }), null)
 })
 
+test('skill templates accept direct skill fields and set Streetrat or Edgerunner defaults', () => {
+  const template = parseSkillTemplate({
+    _id: 'template-id',
+    role: 'rockerboy',
+    Athletics: 2,
+    Language: [
+      { name: 'Streetslang', value: 2 },
+      { name: 'English', value: 1 },
+    ],
+    'Local Expert': [{ name: 'Your Home', value: 2 }],
+  })
+
+  assert.ok(template)
+  assert.deepEqual(getSkillTemplateNames(template), ['Athletics', 'Language', 'Local Expert'])
+  const streetratValues = createTemplateSkillValues(template, true)
+  const edgerunnerValues = createTemplateSkillValues(template, false)
+  assert.equal(streetratValues.Athletics, 2)
+  assert.deepEqual(streetratValues.Language, [
+    { name: 'Streetslang', value: 2 },
+    { name: 'English', value: 1 },
+  ])
+  assert.equal(edgerunnerValues.Athletics, 0)
+  assert.deepEqual(edgerunnerValues.Language, [
+    { name: 'Streetslang', value: 0 },
+    { name: 'English', value: 0 },
+  ])
+  streetratValues.Language.reverse()
+  assert.equal(validateSkillAllocation(streetratValues, 'streetrat', {}, template), null)
+  streetratValues.Athletics = 3
+  assert.match(
+    validateSkillAllocation(streetratValues, 'streetrat', {}, template) ?? '',
+    /must match the selected role template/,
+  )
+  assert.equal(parseSkillTemplate({ role: 'Solo', Unknown: 2 }), null)
+  assert.equal(parseSkillTemplate({ role: 'Solo', Athletics: -1 }), null)
+})
+
+test('Edgerunner skill allocations enforce the 86 point budget and per-skill minimums', () => {
+  const template = parseSkillTemplate({
+    role: 'Solo',
+    Athletics: 2,
+    Handgun: 2,
+  })
+  assert.ok(template)
+
+  const costs = Object.fromEntries(CHARACTER_SKILL_NAMES.map((skill) => [skill, 1]))
+  costs.Handgun = 2
+  const values = createTemplateSkillValues(template, false)
+  values.Athletics = 82
+  values.Handgun = 2
+
+  assert.equal(
+    validateSkillAllocation(values, 'edgerunner', costs, template),
+    null,
+  )
+  values.Handgun = 1
+  values.Athletics = 84
+  assert.equal(
+    validateSkillAllocation(values, 'edgerunner', costs, template),
+    'Edgerunner builds must have a value of at least 2 for every skill in the role template.',
+  )
+  values.Handgun = 2
+  values.Brawling = 1
+  assert.equal(
+    validateSkillAllocation(values, 'edgerunner', costs, template),
+    'Edgerunner builds can only assign values to skills in the selected role template.',
+  )
+  assert.equal(SKILL_POINT_BUDGET, 86)
+})
+
+test('Complete Package allocations enforce required skills and named versions', () => {
+  const values = createDefaultCharacterSkillValues()
+  for (const skill of [
+    'Athletics',
+    'Brawling',
+    'Concentration',
+    'Conversation',
+    'Education',
+    'Evasion',
+    'First Aid',
+    'Human Perception',
+    'Perception',
+    'Persuasion',
+    'Stealth',
+  ] as const) {
+    values[skill] = 2
+  }
+  values.Language = [{ name: 'Streetslang', value: 2 }]
+  values['Local Expert'] = [{ name: 'Your Home', value: 2 }]
+  values.Athletics = 62
+
+  const costs = Object.fromEntries(CHARACTER_SKILL_NAMES.map((skill) => [skill, 1]))
+  assert.equal(
+    validateSkillAllocation(values, 'complete-package', costs),
+    null,
+  )
+  values.Language = [{ name: 'Streetslang', value: 1 }]
+  values.Athletics = 63
+  assert.match(
+    validateSkillAllocation(values, 'complete-package', costs) ?? '',
+    /Language \(Streetslang\)/,
+  )
+})
+
 test('skill variant names are read from named records and named arrays', () => {
   assert.deepEqual(getSkillVariantNames([
     { name: 'French' },
@@ -106,6 +217,10 @@ test('character routes require an authenticated session', async () => {
   const skillsResponse = await fetch(`${baseUrl}/api/skills`)
   assert.equal(skillsResponse.status, 401)
   assert.deepEqual(await skillsResponse.json(), { error: 'Sign in required.' })
+
+  const skillTemplateResponse = await fetch(`${baseUrl}/api/skill-templates/Solo`)
+  assert.equal(skillTemplateResponse.status, 401)
+  assert.deepEqual(await skillTemplateResponse.json(), { error: 'Sign in required.' })
 
   const lifePathQuestionsResponse = await fetch(`${baseUrl}/api/lifepath-questions`)
   assert.equal(lifePathQuestionsResponse.status, 401)

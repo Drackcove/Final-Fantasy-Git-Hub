@@ -12,6 +12,7 @@ import {
   saveCharacterStatValues,
   saveCharacterSkillValues,
   getSkillsCollection,
+  getSkillTemplatesCollection,
   getSkillVariantsCollection,
   getStatTemplatesCollection,
   getUsersCollection,
@@ -26,6 +27,11 @@ import {
   type CharacterSkillValues,
 } from './models/character-skills.js'
 import { getSkillVariantNames, SKILL_VARIANT_COLLECTIONS } from './models/skill.js'
+import {
+  parseSkillTemplate,
+  validateSkillAllocation,
+  type SkillTemplate,
+} from './models/skill-template.js'
 import {
   areCharacterStatValuesEqual,
   assignCharacterStats,
@@ -112,6 +118,14 @@ async function getAuthenticatedUser(req: express.Request) {
   if (typeof email !== 'string' || !email) return null
 
   return getUsersCollection().findOne({ email }, { projection: { _id: 1 } })
+}
+
+async function findSkillTemplate(role: string): Promise<SkillTemplate | null> {
+  const document = await getSkillTemplatesCollection().findOne(
+    { role: role.trim() },
+    { collation: { locale: 'en', strength: 2 } },
+  )
+  return document ? parseSkillTemplate(document) : null
 }
 
 export function createApp() {
@@ -247,6 +261,35 @@ export function createApp() {
       ),
     )
     res.json({ skills, variants })
+  }))
+
+  app.get('/api/skill-templates/:role', asyncHandler(async (req, res) => {
+    const user = await getAuthenticatedUser(req)
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' })
+      return
+    }
+
+    if (!isRoleName(req.params.role)) {
+      res.status(400).json({ error: 'Choose a valid character role.' })
+      return
+    }
+
+    const document = await getSkillTemplatesCollection().findOne(
+      { role: req.params.role.trim() },
+      { collation: { locale: 'en', strength: 2 } },
+    )
+    if (!document) {
+      res.status(404).json({ error: 'No skill template is configured for this role.' })
+      return
+    }
+
+    const template = parseSkillTemplate(document)
+    if (!template) {
+      res.status(409).json({ error: 'The skill template for this role is invalid.' })
+      return
+    }
+    res.json({ template })
   }))
 
   app.get('/api/lifepath-questions', asyncHandler(async (req, res) => {
@@ -417,6 +460,37 @@ export function createApp() {
       if (step > currentStep) {
         res.status(409).json({ error: 'Complete the previous character step first.' })
         return
+      }
+
+      if (step === 5 && selectedSkillValues) {
+        let template: SkillTemplate | undefined
+        if (character.creationMethod === 'streetrat' || character.creationMethod === 'edgerunner') {
+          if (!character.role) {
+            res.status(409).json({ error: 'Choose a role before assigning skills.' })
+            return
+          }
+          template = await findSkillTemplate(character.role) ?? undefined
+          if (!template) {
+            res.status(409).json({ error: 'No valid skill template is available for this role.' })
+            return
+          }
+        }
+
+        const costDocuments = await getSkillsCollection()
+          .find({}, { projection: { _id: 0, name: 1, cost: 1 } })
+          .toArray()
+        const costs = Object.fromEntries(costDocuments.map(({ name, cost }) => [name, cost]))
+        const allocationError = validateSkillAllocation(
+          selectedSkillValues,
+          character.creationMethod ?? 'custom',
+          costs,
+          template,
+          continueAfterSave,
+        )
+        if (allocationError) {
+          res.status(400).json({ error: allocationError })
+          return
+        }
       }
 
       let completePackageStats: ReturnType<typeof parseCompletePackageStatValues> = null

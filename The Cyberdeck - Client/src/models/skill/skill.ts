@@ -1,3 +1,9 @@
+import {
+  CHARACTER_SKILL_NAMES,
+  type CharacterSkillName,
+  type CharacterSkillValues,
+} from '../character/character_skills'
+
 export type Skill = {
   name: string
   type: string
@@ -18,6 +24,30 @@ export type MultiVersionSkillName =
   | 'Play Instrument'
   | 'Martial Arts'
 export type SkillVariantOptions = Record<MultiVersionSkillName, string[]>
+export type SkillTemplate = {
+  role: string
+} & Partial<CharacterSkillValues>
+
+export const SKILL_POINT_BUDGET = 86
+export const COMPLETE_PACKAGE_REQUIRED_SKILLS = [
+  'Athletics',
+  'Brawling',
+  'Concentration',
+  'Conversation',
+  'Education',
+  'Evasion',
+  'First Aid',
+  'Human Perception',
+  'Perception',
+  'Persuasion',
+  'Stealth',
+] as const
+
+export function getSkillTemplateNames(template: SkillTemplate): CharacterSkillName[] {
+  return CHARACTER_SKILL_NAMES.filter((skill) =>
+    Object.prototype.hasOwnProperty.call(template, skill),
+  )
+}
 
 export function groupSkillsByType(skills: readonly Skill[]): SkillGroup[] {
   const groupedSkills = new Map<string, Skill[]>()

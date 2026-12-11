@@ -354,6 +354,11 @@ a.character-card:hover { transform: translateY(-3px); border-color: rgba(211, 24
 .character-skill-subskill__add input { min-width: 0; height: 32px; padding: 0 8px; border: 1px solid rgba(235, 239, 222, .16); outline: none; background: #111612; color: var(--ink); font: 10px 'DM Sans', sans-serif; }
 .character-skill-subskill__add button:disabled { cursor: not-allowed; opacity: .5; }
 .character-skill-subskill__add small { color: #858d7b; font: 9px 'DM Sans', sans-serif; }
+.character-skill-points { display: grid; gap: 6px; padding: 14px 16px; border: 1px solid rgba(211, 243, 107, .24); background: rgba(211, 243, 107, .035); color: #d7ddcb; font: 9px/1.5 'DM Sans', sans-serif; }
+.character-skill-points strong { color: var(--lime); font: 10px var(--mono); }
+.character-skill-points span { color: #aab19f; font: 9px var(--mono); }
+.character-skill-points small { color: #969d8b; }
+.character-skill-card input:disabled, .character-skill-subskill button:disabled { cursor: not-allowed; opacity: .7; }
 .character-stat-grid { max-width: 660px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .character-stat-field { display: flex; flex-direction: column; gap: 7px; color: #aab19f; font: 8px var(--mono); letter-spacing: .5px; }
 .character-stat-field input { width: 100%; min-width: 0; height: 42px; padding: 0 10px; border: 1px solid rgba(235, 239, 222, .16); outline: none; background: #111612; color: var(--ink); font: 14px var(--mono); }

@@ -23,6 +23,7 @@ import type {
   SkillVariantCollectionName,
   SkillVariantDocument,
 } from './models/skill.js'
+import type { SkillTemplateDocument } from './models/skill-template.js'
 import {
   getCompleteStatValues,
   type CharacterStatValues,
@@ -52,6 +53,10 @@ export function getRolesCollection() {
 
 export function getSkillsCollection() {
   return mongoClient.db(databaseName).collection<SkillDocument>('skills')
+}
+
+export function getSkillTemplatesCollection() {
+  return mongoClient.db(databaseName).collection<SkillTemplateDocument>('skillTemplates')
 }
 
 export function getSkillVariantsCollection(collectionName: SkillVariantCollectionName) {
@@ -163,6 +168,10 @@ export async function connectToMongo() {
   await users.createIndex({ username: 1 }, { unique: true })
   await getCharactersCollection().createIndex({ ownerId: 1, createdAt: -1 })
   await getSkillsCollection().createIndex({ type: 1, name: 1 })
+  await getSkillTemplatesCollection().createIndex(
+    { role: 1 },
+    { unique: true, collation: { locale: 'en', strength: 2 } },
+  )
   await getCharacterLifePathCollection().createIndex({ characterId: 1 })
   await getCharacterLifePathNpcsCollection().createIndex({ characterId: 1 })
   await getCharacterRolesCollection().createIndex({ characterId: 1 })
