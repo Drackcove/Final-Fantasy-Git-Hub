@@ -1,4 +1,5 @@
 import type { CharacterBuildField, CharacterBuildMethod, CharacterRole } from './character_options'
+import type { CharacterInventory } from './character_inventory'
 
 export type Character = {
   id: string
@@ -9,4 +10,5 @@ export type Character = {
   buildStatus?: 'in-progress' | 'complete'
   buildStep?: number
   buildData?: Partial<Record<CharacterBuildField, Record<string, unknown>>>
+  inventory?: CharacterInventory
 }

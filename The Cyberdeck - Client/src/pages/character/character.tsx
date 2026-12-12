@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import type { Character } from '../../models/character/character_models'
+import type { CharacterInventoryItem } from '../../models/character/character_inventory'
+import { resolveItem, type Item } from '../../models/item/item'
 import {
   CHARACTER_BUILD_METHODS,
   CHARACTER_BUILD_STEPS,
@@ -40,6 +42,11 @@ async function deleteCharacterRecord(id: string) {
 
 function CharacterPage({ auth, characterId }: { auth: AuthState; characterId: string }) {
   const [character, setCharacter] = useState<Character | null>(null)
+  const [inventoryItems, setInventoryItems] = useState<Array<{
+    inventory: CharacterInventoryItem
+    item: Item
+  }>>([])
+  const [itemCatalog, setItemCatalog] = useState<Item[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [deleteConfirmationOpen, setDeleteConfirmationOpen] = useState(false)
@@ -59,6 +66,30 @@ function CharacterPage({ auth, characterId }: { auth: AuthState; characterId: st
         const result = await response.json() as { character?: Character; error?: string }
         if (!response.ok || !result.character) {
           throw new Error(result.error || 'Character not found.')
+        }
+        const inventory = result.character.inventory?.items ?? []
+        if (inventory.length) {
+          const itemsResponse = await fetch('/api/items')
+          if (itemsResponse.status === 401) {
+            window.location.replace('/login')
+            return
+          }
+          const itemsResult = await itemsResponse.json() as { items?: Item[]; error?: string }
+          if (!itemsResponse.ok || !itemsResult.items) {
+            throw new Error(itemsResult.error || 'Could not load catalog item details.')
+          }
+          const resolvedInventory = inventory.map((entry) => {
+            const item = itemsResult.items?.find(({ id }) => id === entry.item)
+            if (!item) throw new Error(`Inventory item ${entry.item} is not in the catalog.`)
+            return { inventory: entry, item: resolveItem(item, itemsResult.items ?? []) }
+          })
+          if (active) {
+            setItemCatalog(itemsResult.items)
+            setInventoryItems(resolvedInventory)
+          }
+        } else if (active) {
+          setItemCatalog([])
+          setInventoryItems([])
         }
         if (active) setCharacter(result.character)
       } catch (loadError) {
@@ -168,6 +199,31 @@ function CharacterPage({ auth, characterId }: { auth: AuthState; characterId: st
                 <section>
                   <h2>Derived Statistics</h2>
                   <p>{getCharacterBuildText(character, 'derivedStatistics') || 'Rules and calculations are placeholders for now.'}</p>
+                </section>
+                <section className="character-sheet__inventory">
+                  <h2>Inventory</h2>
+                  {inventoryItems.length ? inventoryItems.map(({ inventory, item }) => (
+                    <article className="character-inventory-item" key={`${item.id}:${inventory.item}`}>
+                      <div>
+                        <h3>{item.name}</h3>
+                        <p>{item.type} · {inventory.equippedQty} equipped / {inventory.totalQty} total</p>
+                      </div>
+                      <dl>
+                        {Object.entries(item)
+                          .filter(([field, value]) => field !== 'id' && field !== 'component' && value !== undefined)
+                          .map(([field, value]) => (
+                            <div key={field}>
+                              <dt>{field}</dt>
+                              <dd>
+                                {field === 'requirements' && typeof value === 'string'
+                                  ? itemCatalog.find(({ id }) => id === value)?.name ?? value
+                                  : String(value)}
+                              </dd>
+                            </div>
+                          ))}
+                      </dl>
+                    </article>
+                  )) : <p>No items recorded.</p>}
                 </section>
                 {(['skills', 'weapons', 'outfit', 'cyberware'] as const).map((field) => (
                   <section key={field}>

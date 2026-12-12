@@ -2,6 +2,7 @@ import 'dotenv/config'
 import { MongoClient } from 'mongodb'
 import type { ObjectId } from 'mongodb'
 import type { CharacterDocument } from './models/character.js'
+import type { CharacterInventoryDocument } from './models/character-inventory.js'
 import type { CharacterLifePathDocument } from './models/character-lifepath.js'
 import type { CharacterLifePathNpcDocument } from './models/character-lifepath-npc.js'
 import type { CharacterRoleDocument } from './models/character-role.js'
@@ -24,6 +25,7 @@ import type {
   SkillVariantDocument,
 } from './models/skill.js'
 import type { SkillTemplateDocument } from './models/skill-template.js'
+import type { ItemDocument } from './models/item.js'
 import {
   getCompleteStatValues,
   type CharacterStatValues,
@@ -46,6 +48,22 @@ export function getUsersCollection() {
 
 export function getCharactersCollection() {
   return mongoClient.db(databaseName).collection<CharacterDocument>('characters')
+}
+
+export function getItemsCollection() {
+  return mongoClient.db(databaseName).collection<ItemDocument>('Items')
+}
+
+export function getCharacterInventoryCollection() {
+  return mongoClient.db(databaseName).collection<CharacterInventoryDocument>('charInventory')
+}
+
+export async function ensureCharacterInventoryRecord(characterId: ObjectId) {
+  await getCharacterInventoryCollection().updateOne(
+    { characterId },
+    { $setOnInsert: { characterId, items: [] } },
+    { upsert: true },
+  )
 }
 export function getRolesCollection() {
   return mongoClient.db(databaseName).collection<RoleDocument>('roles')
@@ -167,6 +185,9 @@ export async function connectToMongo() {
   await users.createIndex({ email: 1 }, { unique: true })
   await users.createIndex({ username: 1 }, { unique: true })
   await getCharactersCollection().createIndex({ ownerId: 1, createdAt: -1 })
+  await getItemsCollection().createIndex({ name: 1 })
+  await getItemsCollection().createIndex({ type: 1, name: 1 })
+  await getCharacterInventoryCollection().createIndex({ characterId: 1 }, { unique: true })
   await getSkillsCollection().createIndex({ type: 1, name: 1 })
   await getSkillTemplatesCollection().createIndex(
     { role: 1 },
@@ -195,6 +216,7 @@ export async function connectToMongo() {
   )) {
     await ensureCharacterSkillRecords(character._id)
     await ensureCharacterStatRecords(character._id)
+    await ensureCharacterInventoryRecord(character._id)
     const statValues = getCompleteStatValues(character.buildData?.statistics)
     if (statValues) await saveCharacterStatValues(character._id, statValues)
   }

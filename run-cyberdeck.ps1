@@ -2,8 +2,9 @@ $ErrorActionPreference = 'Stop'
 
 $apiPath = Join-Path $PSScriptRoot 'The Cyberdeck - API'
 $clientPath = Join-Path $PSScriptRoot 'The Cyberdeck - Client'
+$administratumPath = Join-Path $PSScriptRoot 'The Cyberdeck - Administratum'
 
-foreach ($projectPath in @($apiPath, $clientPath)) {
+foreach ($projectPath in @($apiPath, $clientPath, $administratumPath)) {
     if (-not (Test-Path (Join-Path $projectPath 'package.json'))) {
         throw "Could not find package.json in '$projectPath'."
     }
@@ -28,8 +29,11 @@ if (-not (Test-Path (Join-Path $apiPath 'node_modules'))) {
 if (-not (Test-Path (Join-Path $clientPath 'node_modules'))) {
     Write-Warning "Client dependencies are not installed. Run 'npm install' in '$clientPath'."
 }
+if (-not (Test-Path (Join-Path $administratumPath 'node_modules'))) {
+    Write-Warning "Administratum dependencies are not installed. Run 'npm install' in '$administratumPath'."
+}
 if (-not (Test-Path (Join-Path $apiPath '.env'))) {
-    Write-Warning "API configuration is missing. Copy '.env.example' to '.env' in '$apiPath' and configure MongoDB and AUTH_SECRET."
+    Write-Warning "API configuration is missing. Copy '.env.example' to '.env' in '$apiPath' and configure MongoDB, AUTH_SECRET, and ADMIN_EMAILS."
 }
 
 function Start-AppTerminal([string]$Title, [string]$ProjectPath) {
@@ -43,5 +47,6 @@ function Start-AppTerminal([string]$Title, [string]$ProjectPath) {
 
 Start-AppTerminal 'Cyberdeck API' $apiPath
 Start-AppTerminal 'Cyberdeck Client' $clientPath
+Start-AppTerminal 'Cyberdeck Administratum' $administratumPath
 
-Write-Host "Started API terminal (http://localhost:3001) and client terminal (http://localhost:5173)."
+Write-Host "Started API (http://localhost:3001), client (http://localhost:5173), and Administratum (http://localhost:5174) terminals."

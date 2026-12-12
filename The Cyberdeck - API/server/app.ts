@@ -4,9 +4,12 @@ import { ExpressAuth, getSession } from '@auth/express'
 import { authConfig } from './auth.js'
 import {
   ensureCharacterStatRecords,
+  ensureCharacterInventoryRecord,
   getCharacterLifePathCollection,
+  getCharacterInventoryCollection,
   ensureCharacterSkillRecords,
   getCharactersCollection,
+  getItemsCollection,
   getLifePathQuestionsCollection,
   getRolesCollection,
   saveCharacterStatValues,
@@ -18,6 +21,12 @@ import {
   getUsersCollection,
 } from './db.js'
 import type { CharacterBuildMethod } from './models/character.js'
+import {
+  InvalidItemInputError,
+  parseItemInput,
+  type ItemDocument,
+  type ItemWriteData,
+} from './models/item.js'
 import {
   characterLifePathFields,
   groupLifePathQuestionOptions,
@@ -92,6 +101,8 @@ const requireSameOrigin: express.RequestHandler = (req, res, next) => {
   if (process.env.NODE_ENV !== 'production') {
     allowedOrigins.add('http://localhost:5173')
     allowedOrigins.add('http://127.0.0.1:5173')
+    allowedOrigins.add('http://localhost:5174')
+    allowedOrigins.add('http://127.0.0.1:5174')
   }
 
   const configuredOrigin = process.env.AUTH_URL?.trim()
@@ -118,6 +129,111 @@ async function getAuthenticatedUser(req: express.Request) {
   if (typeof email !== 'string' || !email) return null
 
   return getUsersCollection().findOne({ email }, { projection: { _id: 1 } })
+}
+
+type AdministratorResult =
+  | { user: { _id: ObjectId; email: string } }
+  | { status: 401 | 403 | 503; error: string }
+
+async function getAdministrator(req: express.Request): Promise<AdministratorResult> {
+  const session = await getSession(req, authConfig)
+  const email = session?.user?.email
+  if (typeof email !== 'string' || !email.trim()) {
+    return { status: 401, error: 'Sign in required.' }
+  }
+
+  const allowedEmails = new Set(
+    (process.env.ADMIN_EMAILS ?? '')
+      .split(',')
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean),
+  )
+  if (!allowedEmails.size) {
+    return { status: 503, error: 'Administratum access is not configured. Set ADMIN_EMAILS in the API environment.' }
+  }
+
+  const normalizedEmail = email.trim().toLowerCase()
+  if (!allowedEmails.has(normalizedEmail)) {
+    return { status: 403, error: 'This account is not authorized to use Administratum.' }
+  }
+
+  const user = await getUsersCollection().findOne(
+    { email: normalizedEmail },
+    { projection: { _id: 1 } },
+  )
+  if (!user) return { status: 401, error: 'Sign in required.' }
+  return { user: { _id: user._id, email: normalizedEmail } }
+}
+
+function sendAdministratorError(res: express.Response, result: Exclude<AdministratorResult, { user: unknown }>) {
+  res.status(result.status).json({ error: result.error })
+}
+
+function serializeItem(item: ItemDocument) {
+  const { _id, ...fields } = item
+  return {
+    ...fields,
+    id: _id.toHexString(),
+    ...(item.component ? { component: item.component.toHexString() } : {}),
+    ...(item.requirements ? { requirements: item.requirements.toHexString() } : {}),
+  }
+}
+
+class ItemReferenceResolutionError extends Error {}
+
+async function resolveItemFields(
+  item: ItemDocument,
+  ancestors = new Set<string>(),
+): Promise<Record<string, unknown>> {
+  const id = item._id.toHexString()
+  if (ancestors.has(id)) throw new ItemReferenceResolutionError('The item component chain contains a cycle.')
+  const nextAncestors = new Set(ancestors).add(id)
+  const ownFields = serializeItem(item)
+  if (!item.component) return ownFields
+
+  const component = await getItemsCollection().findOne({ _id: item.component })
+  if (!component) {
+    throw new ItemReferenceResolutionError('The referenced component no longer exists.')
+  }
+  const inheritedFields = await resolveItemFields(component, nextAncestors)
+  return { ...inheritedFields, ...ownFields, id }
+}
+
+async function validateItemReferences(
+  item: ItemWriteData,
+  currentId?: ObjectId,
+) {
+  const items = getItemsCollection()
+  if (item.component) {
+    if (currentId?.equals(item.component)) {
+      throw new InvalidItemInputError('An item cannot reference itself as its component.')
+    }
+
+    let reference = await items.findOne({ _id: item.component })
+    if (!reference) throw new InvalidItemInputError('Choose an existing item as the component.')
+    const visited = new Set<string>()
+    while (reference) {
+      const referenceId = reference._id.toHexString()
+      if (currentId?.equals(reference._id)) {
+        throw new InvalidItemInputError('The component reference would create a cycle.')
+      }
+      if (visited.has(referenceId)) {
+        throw new InvalidItemInputError('The selected component already has a cyclic reference.')
+      }
+      visited.add(referenceId)
+      if (!reference.component) break
+      reference = await items.findOne({ _id: reference.component })
+      if (!reference) throw new InvalidItemInputError('The component chain contains a missing item.')
+    }
+  }
+
+  if (item.requirements && !(await items.findOne({ _id: item.requirements }, { projection: { _id: 1 } }))) {
+    throw new InvalidItemInputError('Choose an existing item for cyberware requirements.')
+  }
+}
+
+function escapeRegex(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 async function findSkillTemplate(role: string): Promise<SkillTemplate | null> {
@@ -292,6 +408,177 @@ export function createApp() {
     res.json({ template })
   }))
 
+  app.get('/api/admin/session', asyncHandler(async (req, res) => {
+    const authorization = await getAdministrator(req)
+    if (!('user' in authorization)) {
+      sendAdministratorError(res, authorization)
+      return
+    }
+    res.json({ user: { email: authorization.user.email } })
+  }))
+
+  app.get('/api/admin/items', asyncHandler(async (req, res) => {
+    const authorization = await getAdministrator(req)
+    if (!('user' in authorization)) {
+      sendAdministratorError(res, authorization)
+      return
+    }
+
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : ''
+    if (search.length > 100) {
+      res.status(400).json({ error: 'Search text must be 100 characters or fewer.' })
+      return
+    }
+    const filter = search
+      ? {
+          $or: ['name', 'type', 'description'].map((field) => ({
+            [field]: { $regex: escapeRegex(search), $options: 'i' },
+          })),
+        }
+      : {}
+    const items = await getItemsCollection().find(filter).sort({ name: 1 }).toArray()
+    res.json({ items: items.map(serializeItem) })
+  }))
+
+  app.get('/api/admin/items/:id', asyncHandler(async (req, res) => {
+    const authorization = await getAdministrator(req)
+    if (!('user' in authorization)) {
+      sendAdministratorError(res, authorization)
+      return
+    }
+    if (!ObjectId.isValid(req.params.id)) {
+      res.status(404).json({ error: 'Item not found.' })
+      return
+    }
+
+    const item = await getItemsCollection().findOne({ _id: new ObjectId(req.params.id) })
+    if (!item) {
+      res.status(404).json({ error: 'Item not found.' })
+      return
+    }
+    try {
+      res.json({ item: serializeItem(item), effective: await resolveItemFields(item) })
+    } catch (error) {
+      if (error instanceof ItemReferenceResolutionError) {
+        res.status(409).json({ error: error.message })
+        return
+      }
+      throw error
+    }
+  }))
+
+  app.post(
+    '/api/admin/items',
+    requireSameOrigin,
+    express.json({ limit: '20kb' }),
+    asyncHandler(async (req, res) => {
+      const authorization = await getAdministrator(req)
+      if (!('user' in authorization)) {
+        sendAdministratorError(res, authorization)
+        return
+      }
+      if (!req.is('application/json')) {
+        res.status(415).json({ error: 'Send item details as JSON.' })
+        return
+      }
+
+      try {
+        const item = parseItemInput(req.body)
+        await validateItemReferences(item)
+        const result = await getItemsCollection().insertOne(item)
+        const savedItem = await getItemsCollection().findOne({ _id: result.insertedId })
+        if (!savedItem) throw new Error('The saved item could not be loaded.')
+        res.status(201).json({ item: serializeItem(savedItem) })
+      } catch (error) {
+        if (error instanceof InvalidItemInputError) {
+          res.status(400).json({ error: error.message })
+          return
+        }
+        throw error
+      }
+    }),
+  )
+
+  app.patch(
+    '/api/admin/items/:id',
+    requireSameOrigin,
+    express.json({ limit: '20kb' }),
+    asyncHandler(async (req, res) => {
+      const authorization = await getAdministrator(req)
+      if (!('user' in authorization)) {
+        sendAdministratorError(res, authorization)
+        return
+      }
+      if (!req.is('application/json')) {
+        res.status(415).json({ error: 'Send item details as JSON.' })
+        return
+      }
+      if (!ObjectId.isValid(req.params.id)) {
+        res.status(404).json({ error: 'Item not found.' })
+        return
+      }
+
+      const id = new ObjectId(req.params.id)
+      try {
+        const item = parseItemInput(req.body)
+        await validateItemReferences(item, id)
+        const result = await getItemsCollection().replaceOne(
+          { _id: id },
+          { ...item, _id: id },
+        )
+        if (result.matchedCount !== 1) {
+          res.status(404).json({ error: 'Item not found.' })
+          return
+        }
+        const savedItem = await getItemsCollection().findOne({ _id: id })
+        if (!savedItem) throw new Error('The updated item could not be loaded.')
+        res.json({ item: serializeItem(savedItem) })
+      } catch (error) {
+        if (error instanceof InvalidItemInputError) {
+          res.status(400).json({ error: error.message })
+          return
+        }
+        throw error
+      }
+    }),
+  )
+
+  app.get('/api/items', asyncHandler(async (req, res) => {
+    const user = await getAuthenticatedUser(req)
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' })
+      return
+    }
+    const items = await getItemsCollection().find({}).sort({ name: 1 }).toArray()
+    res.json({ items: items.map(serializeItem) })
+  }))
+
+  app.get('/api/items/:id', asyncHandler(async (req, res) => {
+    const user = await getAuthenticatedUser(req)
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' })
+      return
+    }
+    if (!ObjectId.isValid(req.params.id)) {
+      res.status(404).json({ error: 'Item not found.' })
+      return
+    }
+    const item = await getItemsCollection().findOne({ _id: new ObjectId(req.params.id) })
+    if (!item) {
+      res.status(404).json({ error: 'Item not found.' })
+      return
+    }
+    try {
+      res.json({ item: serializeItem(item), effective: await resolveItemFields(item) })
+    } catch (error) {
+      if (error instanceof ItemReferenceResolutionError) {
+        res.status(409).json({ error: error.message })
+        return
+      }
+      throw error
+    }
+  }))
+
   app.get('/api/lifepath-questions', asyncHandler(async (req, res) => {
     const user = await getAuthenticatedUser(req)
     if (!user) {
@@ -375,6 +662,7 @@ export function createApp() {
       })
       await ensureCharacterSkillRecords(result.insertedId)
       await ensureCharacterStatRecords(result.insertedId)
+      await ensureCharacterInventoryRecord(result.insertedId)
 
       res.status(201).json({
         character: {
@@ -746,6 +1034,9 @@ export function createApp() {
     const now = new Date()
     const suffix = ' (Copy)'
     const name = `${source.name.slice(0, 80 - suffix.length)}${suffix}`
+    const sourceInventory = await getCharacterInventoryCollection().findOne({
+      characterId: source._id,
+    })
     const result = await characters.insertOne({
       ownerId: user._id,
       name,
@@ -759,6 +1050,13 @@ export function createApp() {
     })
     await ensureCharacterSkillRecords(result.insertedId)
     await ensureCharacterStatRecords(result.insertedId)
+    await ensureCharacterInventoryRecord(result.insertedId)
+    if (sourceInventory?.items.length) {
+      await getCharacterInventoryCollection().updateOne(
+        { characterId: result.insertedId },
+        { $set: { items: sourceInventory.items } },
+      )
+    }
     const copiedStats = getCompleteStatValues(source.buildData?.statistics)
     if (copiedStats) await saveCharacterStatValues(result.insertedId, copiedStats)
 
@@ -797,6 +1095,7 @@ export function createApp() {
       return
     }
 
+    await getCharacterInventoryCollection().deleteOne({ characterId: new ObjectId(req.params.id) })
     res.json({ deleted: true })
   }))
 
@@ -821,6 +1120,10 @@ export function createApp() {
       return
     }
 
+    const inventory = await getCharacterInventoryCollection().findOne(
+      { characterId: character._id },
+      { projection: { _id: 0, items: 1 } },
+    )
     res.json({
       character: {
         id: character._id.toHexString(),
@@ -830,6 +1133,13 @@ export function createApp() {
         buildStatus: character.buildStatus ?? 'complete',
         buildStep: character.buildStep,
         buildData: character.buildData ?? {},
+        inventory: {
+          items: (inventory?.items ?? []).map((entry) => ({
+            item: entry.item.toHexString(),
+            equippedQty: entry.equippedQty,
+            totalQty: entry.totalQty,
+          })),
+        },
         createdAt: character.createdAt,
       },
     })

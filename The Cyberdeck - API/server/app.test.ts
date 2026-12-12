@@ -23,10 +23,15 @@ import {
   SKILL_POINT_BUDGET,
   validateSkillAllocation,
 } from './models/skill-template.js'
+import {
+  getPriceCategory,
+  parseItemInput,
+} from './models/item.js'
 
 process.env.AUTH_SECRET = 'test-secret-with-more-than-thirty-two-characters'
 process.env.AUTH_TRUST_HOST = 'true'
 process.env.MONGODB_URI = 'mongodb://127.0.0.1:27017/cyberdeck_test'
+process.env.ADMIN_EMAILS = ''
 
 const { createApp } = await import('./app.js')
 const server = createApp().listen(0, '127.0.0.1')
@@ -175,6 +180,73 @@ test('Complete Package allocations enforce required skills and named versions', 
   )
 })
 
+test('item prices use the configured category boundaries', () => {
+  assert.equal(getPriceCategory(19), 'Cheap')
+  assert.equal(getPriceCategory(20), 'Everyday')
+  assert.equal(getPriceCategory(50), 'Costly')
+  assert.equal(getPriceCategory(100), 'Premium')
+  assert.equal(getPriceCategory(500), 'Expensive')
+  assert.equal(getPriceCategory(1000), 'Very Expensive')
+  assert.equal(getPriceCategory(5000), 'Luxury')
+  assert.equal(getPriceCategory(10000), 'Super Luxury')
+})
+
+test('item parsing applies defaults, computes price category, and keeps type-specific fields', () => {
+  const armor = parseItemInput({
+    name: 'Urban shell',
+    type: 'armor',
+    price: '100',
+    sp: '11',
+    penalty: '-2',
+  })
+  assert.equal(armor.type, 'Armor')
+  assert.equal(armor.quality, 'standard')
+  assert.equal(armor.baseqty, 1)
+  assert.equal(armor.priceCat, 'Premium')
+  assert.equal(armor.sp, 11)
+  assert.equal(armor.penalty, -2)
+
+  const meleeWeapon = parseItemInput({
+    name: 'Street blade',
+    type: 'Weapon',
+    price: 50,
+    weapontype: 'Melee',
+    damage: '2d6',
+    rangeA: 10,
+  })
+  assert.equal(meleeWeapon.damage, '2d6')
+  assert.equal(meleeWeapon.rangeA, undefined)
+
+  const blackIce = parseItemInput({
+    name: 'Killer',
+    type: 'Program',
+    price: 500,
+    class: 'Anti-Personel Black Ice',
+    ATK: '4',
+    PER: '6',
+    SPD: '7',
+  })
+  assert.equal(blackIce.ATK, 4)
+  assert.equal(blackIce.PER, 6)
+  assert.equal(blackIce.SPD, 7)
+  assert.equal(parseItemInput({
+    name: 'Booster',
+    type: 'Program',
+    price: 100,
+    class: 'Booster',
+    PER: 5,
+    SPD: 4,
+  }).PER, undefined)
+
+  const alias = parseItemInput({
+    name: 'Custom alias',
+    type: 'Gear',
+    component: '507f1f77bcf86cd799439011',
+  })
+  assert.equal(alias.price, undefined)
+  assert.equal(alias.component?.toHexString(), '507f1f77bcf86cd799439011')
+})
+
 test('skill variant names are read from named records and named arrays', () => {
   assert.deepEqual(getSkillVariantNames([
     { name: 'French' },
@@ -217,6 +289,18 @@ test('character routes require an authenticated session', async () => {
   const skillsResponse = await fetch(`${baseUrl}/api/skills`)
   assert.equal(skillsResponse.status, 401)
   assert.deepEqual(await skillsResponse.json(), { error: 'Sign in required.' })
+
+  const itemsResponse = await fetch(`${baseUrl}/api/items`)
+  assert.equal(itemsResponse.status, 401)
+  assert.deepEqual(await itemsResponse.json(), { error: 'Sign in required.' })
+
+  const adminSessionResponse = await fetch(`${baseUrl}/api/admin/session`)
+  assert.equal(adminSessionResponse.status, 401)
+  assert.deepEqual(await adminSessionResponse.json(), { error: 'Sign in required.' })
+
+  const adminItemsResponse = await fetch(`${baseUrl}/api/admin/items`)
+  assert.equal(adminItemsResponse.status, 401)
+  assert.deepEqual(await adminItemsResponse.json(), { error: 'Sign in required.' })
 
   const skillTemplateResponse = await fetch(`${baseUrl}/api/skill-templates/Solo`)
   assert.equal(skillTemplateResponse.status, 401)
