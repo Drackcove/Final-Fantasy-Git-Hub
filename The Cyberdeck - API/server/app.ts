@@ -196,7 +196,26 @@ async function resolveItemFields(
     throw new ItemReferenceResolutionError('The referenced component no longer exists.')
   }
   const inheritedFields = await resolveItemFields(component, nextAncestors)
-  return { ...inheritedFields, ...ownFields, id }
+  const inheritedAttributes = inheritedFields.customAttributes
+  const ownAttributes = ownFields.customAttributes
+  const inheritedItemFields = { ...inheritedFields }
+  const ownItemFields = { ...ownFields }
+  delete inheritedItemFields.customAttributes
+  delete ownItemFields.customAttributes
+  const customAttributes = {
+    ...(typeof inheritedAttributes === 'object' && inheritedAttributes !== null && !Array.isArray(inheritedAttributes)
+      ? inheritedAttributes
+      : {}),
+    ...(typeof ownAttributes === 'object' && ownAttributes !== null && !Array.isArray(ownAttributes)
+      ? ownAttributes
+      : {}),
+  }
+  return {
+    ...inheritedItemFields,
+    ...ownItemFields,
+    ...(Object.keys(customAttributes).length ? { customAttributes } : {}),
+    id,
+  }
 }
 
 async function validateItemReferences(

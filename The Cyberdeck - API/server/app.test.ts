@@ -24,6 +24,7 @@ import {
   validateSkillAllocation,
 } from './models/skill-template.js'
 import {
+  InvalidItemInputError,
   getPriceCategory,
   parseItemInput,
 } from './models/item.js'
@@ -245,6 +246,43 @@ test('item parsing applies defaults, computes price category, and keeps type-spe
   })
   assert.equal(alias.price, undefined)
   assert.equal(alias.component?.toHexString(), '507f1f77bcf86cd799439011')
+})
+
+test('item parsing accepts safe custom text, number, and boolean attributes', () => {
+  const item = parseItemInput({
+    name: 'Custom deck',
+    type: 'Cyberdeck',
+    price: 500,
+    customAttributes: {
+      'Interface slots': 4,
+      'Wireless link': true,
+      Notes: 'Fits a compact case.',
+    },
+  })
+  assert.deepEqual(item.customAttributes, {
+    'Interface slots': 4,
+    'Wireless link': true,
+    Notes: 'Fits a compact case.',
+  })
+
+  assert.throws(
+    () => parseItemInput({
+      name: 'Invalid deck',
+      type: 'Cyberdeck',
+      price: 500,
+      customAttributes: { 'field.path': 'invalid' },
+    }),
+    InvalidItemInputError,
+  )
+  assert.throws(
+    () => parseItemInput({
+      name: 'Invalid deck',
+      type: 'Cyberdeck',
+      price: 500,
+      customAttributes: { Slots: 2, slots: 3 },
+    }),
+    /duplicated/,
+  )
 })
 
 test('skill variant names are read from named records and named arrays', () => {

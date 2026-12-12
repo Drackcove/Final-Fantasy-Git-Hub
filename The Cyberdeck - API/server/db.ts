@@ -191,7 +191,11 @@ export async function connectToMongo() {
   await getSkillsCollection().createIndex({ type: 1, name: 1 })
   await getSkillTemplatesCollection().createIndex(
     { role: 1 },
-    { unique: true, collation: { locale: 'en', strength: 2 } },
+    {
+      name: 'role_case_insensitive_unique',
+      unique: true,
+      collation: { locale: 'en', strength: 2 },
+    },
   )
   await getCharacterLifePathCollection().createIndex({ characterId: 1 })
   await getCharacterLifePathNpcsCollection().createIndex({ characterId: 1 })

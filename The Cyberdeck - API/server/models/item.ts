@@ -54,6 +54,7 @@ export type PriceCategory =
   | 'Very Expensive'
   | 'Luxury'
   | 'Super Luxury'
+export type CustomAttributeValue = string | number | boolean
 
 export type ItemFields = {
   name: string
@@ -61,6 +62,7 @@ export type ItemFields = {
   price?: number
   priceCat?: PriceCategory
   description?: string
+  customAttributes?: Record<string, CustomAttributeValue>
   quality: ItemQuality
   baseqty: number
   component?: ObjectId
@@ -184,6 +186,58 @@ function readObjectId(input: Record<string, unknown>, field: string): ObjectId |
   return new ObjectId(value)
 }
 
+function readCustomAttributes(value: unknown): Record<string, CustomAttributeValue> | undefined {
+  if (value === undefined || value === null) return undefined
+  if (!isRecord(value)) {
+    throw new InvalidItemInputError('Custom attributes must be an object of text, number, or boolean values.')
+  }
+
+  const entries = Object.entries(value)
+  if (entries.length > 50) {
+    throw new InvalidItemInputError('An item can have no more than 50 custom attributes.')
+  }
+
+  const names = new Set<string>()
+  const attributes: Array<[string, CustomAttributeValue]> = []
+  for (const [rawName, rawValue] of entries) {
+    const name = rawName.trim()
+    if (
+      !name ||
+      name.length > 80 ||
+      name.startsWith('$') ||
+      name.includes('.') ||
+      name.includes('\0') ||
+      ['__proto__', 'constructor', 'prototype'].includes(name.toLowerCase())
+    ) {
+      throw new InvalidItemInputError(
+        'Custom attribute names must be 1 to 80 characters and cannot contain periods or begin with $.',
+      )
+    }
+    const normalizedName = name.toLocaleLowerCase()
+    if (names.has(normalizedName)) {
+      throw new InvalidItemInputError(`Custom attribute "${name}" is duplicated.`)
+    }
+    names.add(normalizedName)
+
+    if (typeof rawValue === 'string') {
+      if (rawValue.length > 5000) {
+        throw new InvalidItemInputError(`Custom attribute "${name}" must be 5000 characters or fewer.`)
+      }
+      attributes.push([name, rawValue])
+    } else if (typeof rawValue === 'number' && Number.isFinite(rawValue)) {
+      attributes.push([name, rawValue])
+    } else if (typeof rawValue === 'boolean') {
+      attributes.push([name, rawValue])
+    } else {
+      throw new InvalidItemInputError(
+        `Custom attribute "${name}" must be text, a number, or true/false.`,
+      )
+    }
+  }
+
+  return attributes.length ? Object.fromEntries(attributes) : undefined
+}
+
 export function parseItemInput(value: unknown): ItemWriteData {
   if (!isRecord(value)) throw new InvalidItemInputError('Send item fields as a JSON object.')
 
@@ -206,6 +260,7 @@ export function parseItemInput(value: unknown): ItemWriteData {
   }
   const baseqty = readNumber(value, 'baseqty', { minimum: 1, integer: true }) ?? 1
   const description = readText(value, 'description', 10000)
+  const customAttributes = readCustomAttributes(value.customAttributes)
   const item: ItemWriteData = {
     name,
     type,
@@ -213,6 +268,7 @@ export function parseItemInput(value: unknown): ItemWriteData {
     baseqty,
     ...(price === undefined ? {} : { price, priceCat: getPriceCategory(price) }),
     ...(description ? { description } : {}),
+    ...(customAttributes ? { customAttributes } : {}),
     ...(component ? { component } : {}),
   }
 

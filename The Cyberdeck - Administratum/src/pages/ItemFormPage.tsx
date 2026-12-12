@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   CLOTHING_FASHIONS,
@@ -17,6 +17,14 @@ type FieldDefinition = {
   label: string
   kind?: 'text' | 'number' | 'checkbox' | 'select' | 'reference'
   options?: readonly string[]
+}
+
+type CustomAttributeKind = 'text' | 'number' | 'boolean'
+type CustomAttributeDraft = {
+  id: number
+  name: string
+  kind: CustomAttributeKind
+  value: string | boolean
 }
 
 function getFieldsForType(type: string, programClass: string, weaponType: string): FieldDefinition[] {
@@ -104,9 +112,18 @@ function makeDraft(item?: Item): Record<string, string | boolean> {
   }
   return Object.fromEntries(
     Object.entries(item)
-      .filter(([key, value]) => key !== 'id' && value !== undefined)
+      .filter(([key, value]) => key !== 'id' && key !== 'customAttributes' && value !== undefined)
       .map(([key, value]) => [key, typeof value === 'boolean' ? value : String(value)]),
   )
+}
+
+function makeCustomAttributeDraft(item?: Item): CustomAttributeDraft[] {
+  return Object.entries(item?.customAttributes ?? {}).map(([name, value], id) => ({
+    id,
+    name,
+    kind: typeof value === 'boolean' ? 'boolean' : typeof value === 'number' ? 'number' : 'text',
+    value: typeof value === 'boolean' ? value : String(value),
+  }))
 }
 
 function priceModeFor(item?: Item): string {
@@ -122,6 +139,10 @@ function ItemForm({ mode, initialItem, effectiveItem }: {
 }) {
   const navigate = useNavigate()
   const [draft, setDraft] = useState<Record<string, string | boolean>>(() => makeDraft(initialItem))
+  const [customAttributeDrafts, setCustomAttributeDrafts] = useState<CustomAttributeDraft[]>(
+    () => makeCustomAttributeDraft(initialItem),
+  )
+  const nextCustomAttributeId = useRef(customAttributeDrafts.length)
   const [items, setItems] = useState<Item[]>([])
   const [priceMode, setPriceMode] = useState(() => priceModeFor(initialItem))
   const [customPrice, setCustomPrice] = useState(() =>
@@ -162,6 +183,9 @@ function ItemForm({ mode, initialItem, effectiveItem }: {
 
   useEffect(() => {
     setDraft(makeDraft(initialItem))
+    const attributes = makeCustomAttributeDraft(initialItem)
+    setCustomAttributeDrafts(attributes)
+    nextCustomAttributeId.current = attributes.length
     setPriceMode(priceModeFor(initialItem))
     setCustomPrice(initialItem?.price === undefined ? '' : String(initialItem.price))
     setComponentEnabled(Boolean(initialItem?.component))
@@ -196,6 +220,25 @@ function ItemForm({ mode, initialItem, effectiveItem }: {
     setDraft((current) => ({ ...current, [name]: value }))
   }
 
+  function updateCustomAttribute(id: number, changes: Partial<CustomAttributeDraft>) {
+    setCustomAttributeDrafts((current) => current.map((attribute) => (
+      attribute.id === id ? { ...attribute, ...changes } : attribute
+    )))
+  }
+
+  function changeCustomAttributeKind(id: number, kind: CustomAttributeKind) {
+    setCustomAttributeDrafts((current) => current.map((attribute) => {
+      if (attribute.id !== id) return attribute
+      return {
+        ...attribute,
+        kind,
+        value: kind === 'boolean'
+          ? false
+          : typeof attribute.value === 'string' ? attribute.value : '',
+      }
+    }))
+  }
+
   async function saveItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const name = String(draft.name ?? '').trim()
@@ -213,7 +256,52 @@ function ItemForm({ mode, initialItem, effectiveItem }: {
       return
     }
 
-    const payload: Record<string, string | number | boolean> = {
+    const attributeEntries: Array<[string, string | number | boolean]> = []
+    const attributeNames = new Set<string>()
+    for (const attribute of customAttributeDrafts) {
+      const attributeName = attribute.name.trim()
+      const isEmpty = !attributeName && (typeof attribute.value !== 'string' || !attribute.value)
+      if (isEmpty) continue
+      if (
+        !attributeName ||
+        attributeName.length > 80 ||
+        attributeName.startsWith('$') ||
+        attributeName.includes('.') ||
+        ['__proto__', 'constructor', 'prototype'].includes(attributeName.toLowerCase())
+      ) {
+        setError('Custom attribute names must be 1 to 80 characters and cannot contain periods or begin with $.')
+        return
+      }
+      const normalizedName = attributeName.toLocaleLowerCase()
+      if (attributeNames.has(normalizedName)) {
+        setError(`Custom attribute "${attributeName}" is duplicated.`)
+        return
+      }
+      attributeNames.add(normalizedName)
+
+      if (attribute.kind === 'boolean') {
+        attributeEntries.push([attributeName, Boolean(attribute.value)])
+      } else if (attribute.kind === 'number') {
+        const numericValue = Number(attribute.value)
+        if (attribute.value === '' || !Number.isFinite(numericValue)) {
+          setError(`Enter a valid number for custom attribute "${attributeName}".`)
+          return
+        }
+        attributeEntries.push([attributeName, numericValue])
+      } else {
+        if (typeof attribute.value !== 'string' || attribute.value.length > 5000) {
+          setError(`Enter a value of 5000 characters or fewer for "${attributeName}".`)
+          return
+        }
+        attributeEntries.push([attributeName, attribute.value])
+      }
+    }
+    if (attributeEntries.length > 50) {
+      setError('An item can have no more than 50 custom attributes.')
+      return
+    }
+
+    const payload: Record<string, unknown> = {
       ...draft,
       name,
       type: itemType,
@@ -221,6 +309,7 @@ function ItemForm({ mode, initialItem, effectiveItem }: {
       quality: String(draft.quality ?? 'standard'),
       baseqty: String(draft.baseqty ?? '1'),
       component: componentId,
+      customAttributes: Object.fromEntries(attributeEntries),
     }
     delete payload.price
     if (priceMode !== 'inherit') {
@@ -271,11 +360,11 @@ function ItemForm({ mode, initialItem, effectiveItem }: {
       )}
 
       <form className="item-form" onSubmit={(event) => void saveItem(event)}>
-        <section className="form-panel">
+        <section className="form-panel form-panel--identity">
           <div className="form-panel__heading">
             <span>01</span><div><h2>Identity</h2><p>Core information used to identify this item.</p></div>
           </div>
-          <div className="form-grid">
+          <div className="form-grid form-grid--identity">
             <label>
               Item name <span className="required">*</span>
               <input
@@ -306,18 +395,18 @@ function ItemForm({ mode, initialItem, effectiveItem }: {
               <textarea
                 maxLength={10000}
                 onChange={(event) => updateField('description', event.target.value)}
-                rows={4}
+                rows={2}
                 value={String(draft.description ?? '')}
               />
             </label>
           </div>
         </section>
 
-        <section className="form-panel">
+        <section className="form-panel form-panel--pricing">
           <div className="form-panel__heading">
             <span>02</span><div><h2>Pricing & condition</h2><p>Price category is calculated automatically from price.</p></div>
           </div>
-          <div className="form-grid form-grid--three">
+          <div className="form-grid form-grid--compact">
             <label>
               Price
               <select
@@ -377,7 +466,7 @@ function ItemForm({ mode, initialItem, effectiveItem }: {
           </div>
         </section>
 
-        <section className="form-panel">
+        <section className="form-panel form-panel--type">
           <div className="form-panel__heading">
             <span>03</span><div><h2>Type attributes</h2><p>Fields are shown based on the selected item type.</p></div>
           </div>
@@ -430,9 +519,87 @@ function ItemForm({ mode, initialItem, effectiveItem }: {
           ) : (
             <p className="inline-hint">No additional fields are defined for this type.</p>
           )}
+          <div className="custom-attributes">
+            <div className="custom-attributes__heading">
+              <div><h3>Custom attributes</h3><p>Add extra fields for this item type.</p></div>
+              <button
+                className="button button--quiet"
+                disabled={customAttributeDrafts.length >= 50}
+                onClick={() => {
+                  const id = nextCustomAttributeId.current++
+                  setCustomAttributeDrafts((current) => [
+                    ...current,
+                    { id, name: '', kind: 'text', value: '' },
+                  ])
+                }}
+                type="button"
+              >
+                Add attribute +
+              </button>
+            </div>
+            {customAttributeDrafts.map((attribute, index) => (
+              <div className="custom-attribute-row" key={attribute.id}>
+                <input
+                  aria-label={`Custom attribute ${index + 1} name`}
+                  autoComplete="off"
+                  maxLength={80}
+                  onChange={(event) => updateCustomAttribute(attribute.id, { name: event.target.value })}
+                  placeholder="Attribute name"
+                  value={attribute.name}
+                />
+                <select
+                  aria-label={`Custom attribute ${index + 1} value type`}
+                  onChange={(event) => {
+                    const kind = event.target.value
+                    if (kind === 'text' || kind === 'number' || kind === 'boolean') {
+                      changeCustomAttributeKind(attribute.id, kind)
+                    }
+                  }}
+                  value={attribute.kind}
+                >
+                  <option value="text">Text</option>
+                  <option value="number">Number</option>
+                  <option value="boolean">True / false</option>
+                </select>
+                {attribute.kind === 'boolean' ? (
+                  <label className="custom-attribute-boolean">
+                    <input
+                      checked={Boolean(attribute.value)}
+                      onChange={(event) => updateCustomAttribute(attribute.id, { value: event.target.checked })}
+                      type="checkbox"
+                    />
+                    {attribute.value ? 'True' : 'False'}
+                  </label>
+                ) : (
+                  <input
+                    aria-label={`Custom attribute ${index + 1} value`}
+                    maxLength={attribute.kind === 'text' ? 5000 : undefined}
+                    onChange={(event) => updateCustomAttribute(attribute.id, { value: event.target.value })}
+                    placeholder="Value"
+                    step={attribute.kind === 'number' ? 'any' : undefined}
+                    type={attribute.kind === 'number' ? 'number' : 'text'}
+                    value={typeof attribute.value === 'string' ? attribute.value : ''}
+                  />
+                )}
+                <button
+                  aria-label={`Remove custom attribute ${index + 1}`}
+                  className="button button--quiet custom-attribute-remove"
+                  onClick={() => setCustomAttributeDrafts((current) => current.filter(
+                    ({ id }) => id !== attribute.id,
+                  ))}
+                  type="button"
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+            {!customAttributeDrafts.length && (
+              <p className="inline-hint">No custom attributes. Add them here without changing the catalog schema.</p>
+            )}
+          </div>
         </section>
 
-        <section className="form-panel">
+        <section className="form-panel form-panel--component">
           <div className="form-panel__heading">
             <span>04</span><div><h2>Component reference</h2><p>Missing values can be inherited from another catalog item.</p></div>
           </div>
@@ -467,7 +634,7 @@ function ItemForm({ mode, initialItem, effectiveItem }: {
             </label>
           )}
           {initialItem?.component && selectedComponent && (
-            <p className="inline-hint">Currently references <strong>{selectedComponent.name}</strong>. Explicit fields above override the referenced values.</p>
+            <p className="inline-hint">Currently references <strong>{selectedComponent.name}</strong>. Explicit fields and matching custom attributes override referenced values.</p>
           )}
         </section>
 
@@ -483,15 +650,22 @@ function ItemForm({ mode, initialItem, effectiveItem }: {
 }
 
 function EffectivePreview({ item }: { item: Item }) {
-  const fields = Object.entries(item)
-    .filter(([name, value]) => name !== 'id' && name !== 'component' && value !== undefined)
-    .sort(([first], [second]) => first.localeCompare(second))
+  const fields: Array<[string, unknown]> = [
+    ...Object.entries(item)
+      .filter(([name, value]) =>
+        name !== 'id' && name !== 'component' && name !== 'customAttributes' && value !== undefined,
+      ),
+    ...Object.entries(item.customAttributes ?? {}).map(([name, value]): [string, unknown] => [
+      `Custom: ${name}`,
+      value,
+    ]),
+  ].sort(([first], [second]) => first.localeCompare(second))
   return (
     <section className="effective-preview">
       <div>
         <p className="eyebrow">CLIENT EVALUATION</p>
         <h2>Effective item fields</h2>
-        <p>Referenced values are combined with this item; explicit item fields take precedence.</p>
+        <p>Referenced values are combined with this item; explicit fields and matching custom attributes take precedence.</p>
       </div>
       <dl>
         {fields.map(([name, value]) => (

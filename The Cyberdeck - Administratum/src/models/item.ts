@@ -48,6 +48,7 @@ export type Item = {
   price?: number
   priceCat?: string
   description?: string
+  customAttributes?: Record<string, string | number | boolean>
   quality: ItemQuality
   baseqty: number
   component?: string

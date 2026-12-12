@@ -2,6 +2,21 @@ import { useState, useEffect } from 'react';
 import type { Character } from '../../models/character/character_models'
 import type { CharacterInventoryItem } from '../../models/character/character_inventory'
 import { resolveItem, type Item } from '../../models/item/item'
+
+function getItemDetailEntries(item: Item): Array<[string, unknown]> {
+  return [
+    ...Object.entries(item).filter(([field, value]) =>
+      field !== 'id' &&
+      field !== 'component' &&
+      field !== 'customAttributes' &&
+      value !== undefined,
+    ),
+    ...Object.entries(item.customAttributes ?? {}).map(([field, value]): [string, unknown] => [
+      `Custom: ${field}`,
+      value,
+    ]),
+  ]
+}
 import {
   CHARACTER_BUILD_METHODS,
   CHARACTER_BUILD_STEPS,
@@ -209,9 +224,7 @@ function CharacterPage({ auth, characterId }: { auth: AuthState; characterId: st
                         <p>{item.type} · {inventory.equippedQty} equipped / {inventory.totalQty} total</p>
                       </div>
                       <dl>
-                        {Object.entries(item)
-                          .filter(([field, value]) => field !== 'id' && field !== 'component' && value !== undefined)
-                          .map(([field, value]) => (
+                        {getItemDetailEntries(item).map(([field, value]) => (
                             <div key={field}>
                               <dt>{field}</dt>
                               <dd>
